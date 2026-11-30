@@ -194,6 +194,8 @@ img {
 
 /* App Shell & Left Collapsible Sidebar */
 .app-shell {
+  position: relative;
+  z-index: 1;
   display: flex;
   min-height: 100vh;
   width: 100%;
@@ -202,7 +204,9 @@ img {
 .sidebar {
   width: 256px;
   flex-shrink: 0;
-  background: var(--bg-sidebar);
+  background: rgba(20, 21, 24, 0.86);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
   border-right: 1px solid var(--border-color);
   display: flex;
   flex-direction: column;
@@ -213,6 +217,10 @@ img {
   height: 100vh;
   z-index: 45;
   transition: width 320ms var(--ease-smooth), background-color 220ms ease, border-color 220ms ease;
+}
+
+:root[data-theme="light"] .sidebar {
+  background: rgba(255, 255, 255, 0.88);
 }
 
 html.sidebar-precollapsed .sidebar,
@@ -893,12 +901,31 @@ h3 {
 
 .motion-spark {
   position: fixed;
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   pointer-events: none;
   z-index: 150;
-  animation: sparkBurst 680ms var(--ease-smooth) forwards;
+  animation: sparkBurst 720ms var(--ease-smooth) forwards;
+}
+
+.motion-spark.is-pill {
+  width: 11px;
+  height: 5px;
+  border-radius: 999px;
+}
+
+.motion-shockwave {
+  position: fixed;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid var(--neon-lime);
+  box-shadow: 0 0 18px rgba(255, 122, 26, 0.55);
+  pointer-events: none;
+  z-index: 149;
+  transform: translate(-50%, -50%) scale(0.4);
+  animation: shockwaveExpand 620ms var(--ease-smooth) forwards;
 }
 
 /* Bento Cards */
@@ -927,11 +954,33 @@ h3 {
   opacity: 0;
   background: radial-gradient(
     520px circle at var(--mouse-x, 50%) var(--mouse-y, 50%),
-    rgba(255, 122, 26, 0.11),
+    rgba(255, 122, 26, 0.13),
     transparent 62%
   );
   transition: opacity 320ms var(--ease-smooth);
   z-index: 0;
+}
+
+.bento-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.25px;
+  background: radial-gradient(
+    340px circle at var(--mouse-x, 50%) var(--mouse-y, 50%),
+    rgba(255, 122, 26, 0.78),
+    rgba(255, 192, 120, 0.25) 38%,
+    transparent 70%
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 300ms var(--ease-smooth);
+  z-index: 2;
 }
 
 .bento-card > * {
@@ -939,23 +988,41 @@ h3 {
   z-index: 1;
 }
 
-.bento-card.is-glowing::before {
+.bento-card.is-glowing::before,
+.bento-card.is-glowing::after {
   opacity: 1;
 }
 
 .bento-card:hover {
   transform: translateY(-5px);
   border-color: var(--border-hover);
-  box-shadow: 0 18px 38px -12px rgba(0, 0, 0, 0.36);
+  box-shadow: 0 20px 42px -12px rgba(0, 0, 0, 0.42);
+}
+
+.tilt-card.is-tilting {
+  transform: perspective(1000px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) translateY(-5px);
+  transition: border-color 220ms ease, box-shadow 280ms var(--ease-smooth);
+}
+
+.is-magnetic:not([disabled]):hover {
+  transform: translate3d(var(--mag-x, 0px), calc(var(--mag-y, 0px) - 2px), 0);
 }
 
 :root[data-theme="light"] .bento-card:hover {
-  box-shadow: 0 16px 32px -12px rgba(15, 23, 42, 0.14);
+  box-shadow: 0 18px 36px -12px rgba(15, 23, 42, 0.16);
 }
 
 .bento-dark {
-  background: var(--bg-surface);
+  background: rgba(24, 26, 31, 0.78);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), var(--shadow-card);
   color: var(--text-primary);
+}
+
+:root[data-theme="light"] .bento-dark {
+  background: rgba(255, 255, 255, 0.86);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), var(--shadow-card);
 }
 
 .bento-white {
@@ -967,7 +1034,7 @@ h3 {
 .bento-white::before {
   background: radial-gradient(
     480px circle at var(--mouse-x, 50%) var(--mouse-y, 50%),
-    rgba(255, 122, 26, 0.10),
+    rgba(255, 122, 26, 0.11),
     transparent 60%
   );
 }
@@ -987,9 +1054,10 @@ h3 {
 }
 
 .bento-lime {
-  background: var(--neon-lime);
+  background: linear-gradient(135deg, #FF8A2B 0%, #FF6A00 100%);
   color: var(--ink-dark);
   border-color: #D95F08;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), 0 14px 34px -10px rgba(255, 106, 0, 0.42);
 }
 
 .bento-lime::before {
@@ -997,6 +1065,14 @@ h3 {
     480px circle at var(--mouse-x, 50%) var(--mouse-y, 50%),
     rgba(255, 255, 255, 0.24),
     transparent 60%
+  );
+}
+
+.bento-lime::after {
+  background: radial-gradient(
+    340px circle at var(--mouse-x, 50%) var(--mouse-y, 50%),
+    rgba(255, 255, 255, 0.9),
+    transparent 68%
   );
 }
 
@@ -3638,6 +3714,11 @@ dialog::backdrop {
 }
 
 @media print {
+  .ambient-bg,
+  .kinetic-marquee {
+    display: none !important;
+  }
+
   body.is-printing-label > *:not(#print-label-stage) {
     display: none !important;
   }
@@ -3662,11 +3743,275 @@ dialog::backdrop {
   }
 }
 
+/* ==========================================================================
+   Living Ambient Background, Kinetic Typography, Marquee & Shockwave FX
+   ========================================================================== */
+
+.public-shell {
+  position: relative;
+  z-index: 1;
+}
+
+.public-navbar.is-scrolled,
+.mobile-topbar.is-scrolled {
+  box-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.48), 0 1px 0 rgba(255, 122, 26, 0.22);
+}
+
+.ambient-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.ambient-orb {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(92px);
+  will-change: transform;
+}
+
+.ambient-orb-1 {
+  top: -120px;
+  left: -80px;
+  width: 540px;
+  height: 540px;
+  background: radial-gradient(circle, rgba(255, 122, 26, 0.22) 0%, transparent 70%);
+  animation: orbFloatA 20s ease-in-out infinite alternate;
+}
+
+.ambient-orb-2 {
+  top: 22%;
+  right: -130px;
+  width: 470px;
+  height: 470px;
+  background: radial-gradient(circle, rgba(251, 146, 60, 0.16) 0%, transparent 72%);
+  animation: orbFloatB 24s ease-in-out infinite alternate;
+}
+
+.ambient-orb-3 {
+  bottom: -140px;
+  left: 18%;
+  width: 520px;
+  height: 520px;
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.11) 0%, transparent 72%);
+  animation: orbFloatC 22s ease-in-out infinite alternate;
+}
+
+:root[data-theme="light"] .ambient-orb-1 {
+  background: radial-gradient(circle, rgba(255, 122, 26, 0.15) 0%, transparent 70%);
+}
+
+:root[data-theme="light"] .ambient-orb-2 {
+  background: radial-gradient(circle, rgba(251, 146, 60, 0.12) 0%, transparent 72%);
+}
+
+:root[data-theme="light"] .ambient-orb-3 {
+  background: radial-gradient(circle, rgba(59, 130, 246, 0.09) 0%, transparent 72%);
+}
+
+.ambient-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.036) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.036) 1px, transparent 1px);
+  background-size: 44px 44px;
+  -webkit-mask-image: radial-gradient(ellipse 85% 74% at 50% 24%, #000 20%, transparent 95%);
+  mask-image: radial-gradient(ellipse 85% 74% at 50% 24%, #000 20%, transparent 95%);
+}
+
+:root[data-theme="light"] .ambient-grid {
+  background-image:
+    linear-gradient(to right, rgba(15, 23, 42, 0.048) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 23, 42, 0.048) 1px, transparent 1px);
+}
+
+.ambient-cursor-glow {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 420ms ease;
+  background: radial-gradient(
+    620px circle at var(--cursor-x, 50%) var(--cursor-y, 30%),
+    rgba(255, 122, 26, 0.1),
+    transparent 64%
+  );
+}
+
+.ambient-cursor-glow.is-active {
+  opacity: 1;
+}
+
+.logistics-bg-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0.88;
+}
+
+/* Kinetic Hero Pill, Shimmer Text & Infinite Ticker Marquee */
+.hero-radar-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.live-radar-dot {
+  position: relative;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #111214;
+  flex-shrink: 0;
+}
+
+.live-radar-dot::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 2px solid #111214;
+  animation: radarPing 2s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+.text-gradient-kinetic {
+  background: linear-gradient(110deg, #FF7A1A 0%, #FFC371 35%, #FFFFFF 50%, #FF7A1A 75%, #FF9E44 100%);
+  background-size: 220% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: textShimmer 5.5s linear infinite;
+}
+
+:root[data-theme="light"] .text-gradient-kinetic {
+  background: linear-gradient(110deg, #EA580C 0%, #FF7A1A 35%, #111214 50%, #EA580C 75%, #C2410C 100%);
+  background-size: 220% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.kinetic-marquee {
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  margin-bottom: 1.45rem;
+  padding-block: 0.65rem;
+  border-block: 1px solid var(--border-color);
+  background: rgba(24, 26, 31, 0.52);
+  backdrop-filter: blur(10px);
+  display: flex;
+  gap: 1rem;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+}
+
+:root[data-theme="light"] .kinetic-marquee {
+  background: rgba(255, 255, 255, 0.65);
+}
+
+.marquee-track {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-shrink: 0;
+  min-width: max-content;
+  animation: marqueeScroll 28s linear infinite;
+}
+
+.kinetic-marquee:hover .marquee-track {
+  animation-play-state: paused;
+}
+
+.marquee-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.42rem 0.95rem;
+  border-radius: var(--radius-pill);
+  background: var(--bg-elevated);
+  border: 1px solid rgba(255, 122, 26, 0.28);
+  color: var(--text-primary);
+  font-size: 0.83rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.track-result-section.is-entering .bento-card::after,
+.rate-results-section.is-entering .bento-card::after {
+  opacity: 1;
+  animation: radarSweep 900ms var(--ease-smooth) forwards;
+}
+
+@keyframes orbFloatA {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  100% { transform: translate3d(70px, 50px, 0) scale(1.12); }
+}
+
+@keyframes orbFloatB {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  100% { transform: translate3d(-65px, 60px, 0) scale(1.08); }
+}
+
+@keyframes orbFloatC {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  100% { transform: translate3d(55px, -45px, 0) scale(1.1); }
+}
+
+@keyframes textShimmer {
+  0% { background-position: 0% center; }
+  100% { background-position: 220% center; }
+}
+
+@keyframes marqueeScroll {
+  from { transform: translateX(0); }
+  to { transform: translateX(calc(-100% - 1rem)); }
+}
+
+@keyframes radarPing {
+  0% { transform: scale(0.8); opacity: 0.85; }
+  80%, 100% { transform: scale(2.1); opacity: 0; }
+}
+
+@keyframes shockwaveExpand {
+  0% { transform: translate(-50%, -50%) scale(0.4); opacity: 0.85; }
+  100% { transform: translate(-50%, -50%) scale(4.8); opacity: 0; }
+}
+
+@keyframes radarSweep {
+  0% { opacity: 0.95; }
+  100% { opacity: 0; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .public-nav-link:hover,
   .rate-option-card:hover,
   .droppoint-card:hover,
-  .address-card:hover {
+  .address-card:hover,
+  .tilt-card.is-tilting,
+  .is-magnetic:not([disabled]):hover {
     transform: none;
+  }
+  .ambient-orb,
+  .text-gradient-kinetic,
+  .marquee-track,
+  .live-radar-dot::after {
+    animation: none;
+  }
+  .logistics-bg-canvas,
+  .ambient-cursor-glow,
+  .motion-shockwave {
+    display: none;
+  }
+  .kinetic-marquee {
+    overflow-x: auto;
+    mask-image: none;
+    -webkit-mask-image: none;
+  }
+  .kinetic-marquee .marquee-track[aria-hidden="true"] {
+    display: none;
   }
 }

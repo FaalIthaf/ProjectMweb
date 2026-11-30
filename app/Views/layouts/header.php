@@ -47,6 +47,14 @@ $sidebarStats = $sidebarStats ?? ['dalam_proses' => 0, 'tertunda' => 0, 'arsip' 
 </head>
 <body>
   <div id="page-progress-bar" class="page-progress-bar" aria-hidden="true"></div>
+  <div id="ambient-bg" class="ambient-bg" aria-hidden="true">
+    <div class="ambient-orb ambient-orb-1"></div>
+    <div class="ambient-orb ambient-orb-2"></div>
+    <div class="ambient-orb ambient-orb-3"></div>
+    <div class="ambient-grid"></div>
+    <div id="ambient-cursor-glow" class="ambient-cursor-glow"></div>
+    <canvas id="logistics-bg-canvas" class="logistics-bg-canvas"></canvas>
+  </div>
   <a href="#main-content" class="skip-link visually-hidden">Lewati ke konten utama</a>
 
   <?php if ($layoutMode === 'public'): ?>

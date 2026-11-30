@@ -25,9 +25,12 @@ use App\Core\Security;
 
 <section class="public-hero-grid" aria-label="Beranda Orders Express">
   <div class="hero-copy-col stagger-item" style="--stagger:0;">
-    <span class="pill-tag pill-lime">Logistik Lokal Cepat &amp; Transparan</span>
+    <span class="pill-tag pill-lime hero-radar-pill">
+      <span class="live-radar-dot" aria-hidden="true"></span>
+      <span>Radar Logistik Real-Time · Online</span>
+    </span>
     <h1 id="main-content" tabindex="-1" class="hero-title">
-      Kirim Paket Lokal Lebih Cepat, Lacak Real-Time Setiap Langkah.
+      Kirim Paket Lokal <span class="text-gradient-kinetic">Lebih Cepat</span>, Lacak <span class="text-gradient-kinetic">Real-Time</span> Setiap Langkah.
     </h1>
     <p class="lead hero-lead">
       Orders Express menghubungkan pengirim, seller toko online, agen drop point, dan kurir lokal dalam satu sistem pelacakan yang akurat, mendukung layanan Reguler, Ekspres, hingga COD.
@@ -194,6 +197,26 @@ use App\Core\Security;
 
 <!-- Hasil Cek Ongkir (muncul saat menghitung ongkir dari widget beranda) -->
 <section id="rate-results-section" class="rate-results-section" hidden aria-live="polite"></section>
+
+<!-- Kinetic Logistics Capability Ticker -->
+<section class="kinetic-marquee" aria-label="Sorotan Kapabilitas Orders Express">
+  <div class="marquee-track">
+    <span class="marquee-pill">⚡ Ekspres Dalam Kota 1 Hari Sampai</span>
+    <span class="marquee-pill">📦 Pelacakan Kronologis Real-Time</span>
+    <span class="marquee-pill">🛡️ Bukti Foto Serah Terima Terverifikasi</span>
+    <span class="marquee-pill">💳 Dukungan Penuh Tagihan COD Seller</span>
+    <span class="marquee-pill">📍 Jaringan Agen &amp; Hub 24 Jam</span>
+    <span class="marquee-pill">🖨️ Cetak Label Barcode Thermal Instan</span>
+  </div>
+  <div class="marquee-track" aria-hidden="true">
+    <span class="marquee-pill">⚡ Ekspres Dalam Kota 1 Hari Sampai</span>
+    <span class="marquee-pill">📦 Pelacakan Kronologis Real-Time</span>
+    <span class="marquee-pill">🛡️ Bukti Foto Serah Terima Terverifikasi</span>
+    <span class="marquee-pill">💳 Dukungan Penuh Tagihan COD Seller</span>
+    <span class="marquee-pill">📍 Jaringan Agen &amp; Hub 24 Jam</span>
+    <span class="marquee-pill">🖨️ Cetak Label Barcode Thermal Instan</span>
+  </div>
+</section>
 
 <!-- 3 Kartu Keunggulan Bento -->
 <section class="feature-bento-grid" aria-label="Keunggulan Layanan Orders Express">

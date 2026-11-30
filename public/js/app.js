@@ -85,21 +85,35 @@
     if (!rect.width && !rect.height) return;
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
-    const colors = ['#FF7A1A', '#22C55E', '#FFB067', '#FFFFFF'];
+    const colors = ['#FF7A1A', '#22C55E', '#FFB067', '#FFFFFF', '#38BDF8'];
 
-    for (let i = 0; i < 12; i++) {
+    const wave = document.createElement('span');
+    wave.className = 'motion-shockwave';
+    wave.style.left = `${cx}px`;
+    wave.style.top = `${cy}px`;
+    document.body.appendChild(wave);
+    wave.addEventListener('animationend', () => wave.remove(), { once: true });
+    setTimeout(() => wave.remove(), 680);
+
+    for (let i = 0; i < 16; i++) {
       const spark = document.createElement('span');
-      spark.className = 'motion-spark';
-      const angle = (Math.PI * 2 * i) / 12 + (Math.random() - 0.5) * 0.35;
-      const dist = 28 + Math.random() * 38;
+      const isPill = i % 3 === 0;
+      spark.className = isPill ? 'motion-spark is-pill' : 'motion-spark';
+      const angle = (Math.PI * 2 * i) / 16 + (Math.random() - 0.5) * 0.35;
+      const dist = 34 + Math.random() * 48;
+      const dx = Math.round(Math.cos(angle) * dist);
+      const dy = Math.round(Math.sin(angle) * dist - 10);
       spark.style.left = `${cx}px`;
       spark.style.top = `${cy}px`;
       spark.style.background = colors[i % colors.length];
-      spark.style.setProperty('--dx', `${Math.round(Math.cos(angle) * dist)}px`);
-      spark.style.setProperty('--dy', `${Math.round(Math.sin(angle) * dist)}px`);
+      spark.style.setProperty('--dx', `${dx}px`);
+      spark.style.setProperty('--dy', `${dy}px`);
+      if (isPill) {
+        spark.style.transform = `rotate(${Math.round((angle * 180) / Math.PI)}deg)`;
+      }
       document.body.appendChild(spark);
       spark.addEventListener('animationend', () => spark.remove(), { once: true });
-      setTimeout(() => spark.remove(), 760);
+      setTimeout(() => spark.remove(), 780);
     }
   };
 
@@ -532,15 +546,328 @@
     });
   };
 
+  const setupLogisticsBackgroundCanvas = () => {
+    if (prefersReducedMotion) return;
+    const canvas = document.querySelector('#logistics-bg-canvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let width = 0;
+    let height = 0;
+    let dpr = 1;
+    let nodes = [];
+    let packets = [];
+    let rafId = 0;
+    let mouseX = -9999;
+    let mouseY = -9999;
+    let isLightTheme = root.dataset.theme === 'light';
+
+    const createNodes = () => {
+      const count = width < 768 ? 12 : 26;
+      nodes = Array.from({ length: count }, () => ({
+        x: Math.random() * width,
+        y: Math.random() * height,
+        vx: (Math.random() - 0.5) * 0.36,
+        vy: (Math.random() - 0.5) * 0.36,
+        r: 1.6 + Math.random() * 1.8,
+      }));
+    };
+
+    const resize = () => {
+      dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      width = window.innerWidth;
+      height = window.innerHeight;
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (!nodes.length || Math.abs(nodes.length - (width < 768 ? 12 : 26)) > 4) {
+        createNodes();
+      }
+    };
+
+    const spawnPacket = (edges) => {
+      if (!edges.length || packets.length >= 6) return;
+      const edge = edges[Math.floor(Math.random() * edges.length)];
+      packets.push({
+        a: edge[0],
+        b: edge[1],
+        t: 0,
+        speed: 0.01 + Math.random() * 0.012,
+      });
+    };
+
+    const frame = () => {
+      if (document.hidden) {
+        rafId = 0;
+        return;
+      }
+
+      ctx.clearRect(0, 0, width, height);
+      const maxDist = width < 768 ? 120 : 150;
+      const edges = [];
+
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        n.x += n.vx;
+        n.y += n.vy;
+
+        if (n.x < 0 || n.x > width) n.vx *= -1;
+        if (n.y < 0 || n.y > height) n.vy *= -1;
+        n.x = Math.max(0, Math.min(width, n.x));
+        n.y = Math.max(0, Math.min(height, n.y));
+
+        const mdx = n.x - mouseX;
+        const mdy = n.y - mouseY;
+        const mDist = Math.hypot(mdx, mdy);
+        if (mDist > 0 && mDist < 140) {
+          const push = (140 - mDist) / 140;
+          n.x += (mdx / mDist) * push * 0.55;
+          n.y += (mdy / mDist) * push * 0.55;
+        }
+      }
+
+      for (let i = 0; i < nodes.length; i++) {
+        for (let j = i + 1; j < nodes.length; j++) {
+          const a = nodes[i];
+          const b = nodes[j];
+          const dist = Math.hypot(a.x - b.x, a.y - b.y);
+          if (dist < maxDist) {
+            edges.push([a, b]);
+            const alpha = (1 - dist / maxDist) * (isLightTheme ? 0.14 : 0.18);
+            ctx.strokeStyle = isLightTheme ? `rgba(17, 18, 20, ${alpha})` : `rgba(255, 122, 26, ${alpha})`;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
+            ctx.stroke();
+          }
+        }
+      }
+
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        ctx.fillStyle = isLightTheme ? 'rgba(17, 18, 20, 0.24)' : 'rgba(255, 160, 88, 0.34)';
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      if (Math.random() < 0.045) {
+        spawnPacket(edges);
+      }
+
+      for (let i = packets.length - 1; i >= 0; i--) {
+        const p = packets[i];
+        p.t += p.speed;
+        if (p.t >= 1) {
+          packets.splice(i, 1);
+          continue;
+        }
+        const px = p.a.x + (p.b.x - p.a.x) * p.t;
+        const py = p.a.y + (p.b.y - p.a.y) * p.t;
+        const tailT = Math.max(0, p.t - 0.14);
+        const tx = p.a.x + (p.b.x - p.a.x) * tailT;
+        const ty = p.a.y + (p.b.y - p.a.y) * tailT;
+
+        ctx.strokeStyle = 'rgba(255, 122, 26, 0.55)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(px, py);
+        ctx.stroke();
+
+        ctx.fillStyle = '#FF7A1A';
+        ctx.beginPath();
+        ctx.arc(px, py, 2.7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      rafId = requestAnimationFrame(frame);
+    };
+
+    resize();
+    rafId = requestAnimationFrame(frame);
+
+    let resizeTimer = null;
+    window.addEventListener('resize', () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(resize, 150);
+    });
+
+    if (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: fine)').matches) {
+      window.addEventListener(
+        'pointermove',
+        (e) => {
+          mouseX = e.clientX;
+          mouseY = e.clientY;
+        },
+        { passive: true }
+      );
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && !rafId) {
+        rafId = requestAnimationFrame(frame);
+      }
+    });
+
+    chartRefreshCallbacks.push((theme) => {
+      isLightTheme = theme === 'light';
+    });
+  };
+
+  const setupAmbientCursorAndScroll = () => {
+    const cursorGlow = document.querySelector('#ambient-cursor-glow');
+    const finePointer = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: fine)').matches;
+
+    if (!prefersReducedMotion && cursorGlow && finePointer) {
+      let glowRaf = 0;
+      let gx = 0;
+      let gy = 0;
+      window.addEventListener(
+        'pointermove',
+        (e) => {
+          gx = e.clientX;
+          gy = e.clientY;
+          if (!glowRaf) {
+            glowRaf = requestAnimationFrame(() => {
+              cursorGlow.style.setProperty('--cursor-x', `${gx}px`);
+              cursorGlow.style.setProperty('--cursor-y', `${gy}px`);
+              cursorGlow.classList.add('is-active');
+              glowRaf = 0;
+            });
+          }
+        },
+        { passive: true }
+      );
+      document.addEventListener('mouseleave', () => cursorGlow.classList.remove('is-active'));
+    }
+
+    const syncScrollBars = () => {
+      const scrolled = window.scrollY > 16;
+      document.querySelector('.public-navbar')?.classList.toggle('is-scrolled', scrolled);
+      document.querySelector('.mobile-topbar')?.classList.toggle('is-scrolled', scrolled);
+    };
+
+    window.addEventListener('scroll', syncScrollBars, { passive: true });
+    syncScrollBars();
+  };
+
+  const setupCard3DTilt = () => {
+    if (prefersReducedMotion) return;
+    if (typeof window.matchMedia === 'function' && !window.matchMedia('(pointer: fine)').matches) return;
+
+    const selector = '.kpi-bento-row .bento-card, .kpi-bento-4 .bento-card, .feature-bento-grid .bento-card, .droppoint-card, .rate-option-card';
+    let activeCard = null;
+    let rafId = 0;
+
+    document.addEventListener('pointermove', (e) => {
+      const card = e.target.closest(selector);
+      if (activeCard && activeCard !== card) {
+        activeCard.classList.remove('is-tilting');
+        activeCard.style.removeProperty('--rx');
+        activeCard.style.removeProperty('--ry');
+        activeCard = null;
+      }
+      if (!card) return;
+      activeCard = card;
+      card.classList.add('tilt-card', 'is-tilting');
+
+      const rect = card.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const px = (e.clientX - rect.left) / rect.width - 0.5;
+      const py = (e.clientY - rect.top) / rect.height - 0.5;
+      const rx = (-py * 6.5).toFixed(2);
+      const ry = (px * 6.5).toFixed(2);
+
+      if (!rafId) {
+        rafId = requestAnimationFrame(() => {
+          rafId = 0;
+          if (!card.classList.contains('is-tilting')) return;
+          card.style.setProperty('--rx', `${rx}deg`);
+          card.style.setProperty('--ry', `${ry}deg`);
+        });
+      }
+    }, { passive: true });
+
+    document.addEventListener('pointerout', (e) => {
+      if (!activeCard) return;
+      if (!activeCard.contains(e.relatedTarget)) {
+        activeCard.classList.remove('is-tilting');
+        activeCard.style.removeProperty('--rx');
+        activeCard.style.removeProperty('--ry');
+        activeCard = null;
+      }
+    });
+  };
+
+  const setupMagneticButtons = () => {
+    if (prefersReducedMotion) return;
+    if (typeof window.matchMedia === 'function' && !window.matchMedia('(pointer: fine)').matches) return;
+
+    const selector = '.btn-neon-lime, .btn-dark, .arrow-circle';
+    let activeEl = null;
+
+    document.addEventListener('pointermove', (e) => {
+      const target = e.target.closest(selector);
+      if (activeEl && activeEl !== target) {
+        activeEl.classList.remove('is-magnetic');
+        activeEl.style.removeProperty('--mag-x');
+        activeEl.style.removeProperty('--mag-y');
+        activeEl = null;
+      }
+      if (!target || target.disabled) return;
+      activeEl = target;
+      target.classList.add('is-magnetic');
+
+      const rect = target.getBoundingClientRect();
+      const dx = ((e.clientX - (rect.left + rect.width / 2)) / (rect.width / 2)) * 4.5;
+      const dy = ((e.clientY - (rect.top + rect.height / 2)) / (rect.height / 2)) * 3.5;
+      target.style.setProperty('--mag-x', `${dx.toFixed(1)}px`);
+      target.style.setProperty('--mag-y', `${dy.toFixed(1)}px`);
+    }, { passive: true });
+
+    document.addEventListener('pointerout', (e) => {
+      if (!activeEl) return;
+      if (!activeEl.contains(e.relatedTarget)) {
+        activeEl.classList.remove('is-magnetic');
+        activeEl.style.removeProperty('--mag-x');
+        activeEl.style.removeProperty('--mag-y');
+        activeEl = null;
+      }
+    });
+  };
+
+  const setupQuickSearchShortcut = () => {
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+      const tag = (document.activeElement?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || document.activeElement?.isContentEditable) {
+        return;
+      }
+      const searchEl = document.querySelector('#track-resi-input, #filter-q, #seller-filter-q, #kurir-q, #dp-q, #logs-q, #archive-q');
+      if (!searchEl) return;
+      e.preventDefault();
+      searchEl.focus();
+      searchEl.scrollIntoView({ behavior: prefersReducedMotion ? 'auto' : 'smooth', block: 'center' });
+    });
+  };
+
   const initMotionSystem = () => {
     if (!prefersReducedMotion) {
       root.classList.add('js-motion-ready');
     }
+    setupLogisticsBackgroundCanvas();
+    setupAmbientCursorAndScroll();
     setupPageProgressBar();
     setupCardSpotlightGlow();
+    setupCard3DTilt();
+    setupMagneticButtons();
     setupButtonRipples();
     setupScrollReveals();
     setupSlidingPillTabs();
+    setupQuickSearchShortcut();
   };
 
   // Sinkronisasi ARIA untuk validasi form setelah interaksi (:user-invalid + fallback)
