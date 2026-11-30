@@ -154,7 +154,7 @@ class Router
         $currentUser = Auth::user();
         $flash = self::getFlash();
         $csrfToken = Security::csrfToken();
-        $sidebarStats = ['dalam_proses' => 0, 'tertunda' => 0, 'arsip' => 0, 'tugas_kurir' => 0];
+        $sidebarStats = ['dalam_proses' => 0, 'tertunda' => 0, 'arsip' => 0, 'tugas_kurir' => 0, 'paket_seller' => 0];
 
         if ($currentUser !== null) {
             try {
@@ -163,6 +163,8 @@ class Router
                     $sidebarStats = array_merge($sidebarStats, $shipmentModel->getSidebarCounts());
                 } elseif ($currentUser['role'] === 'kurir') {
                     $sidebarStats['tugas_kurir'] = $shipmentModel->countActiveForKurir((int) $currentUser['id']);
+                } elseif ($currentUser['role'] === 'seller') {
+                    $sidebarStats['paket_seller'] = $shipmentModel->countActiveForSeller((int) $currentUser['id']);
                 }
             } catch (Throwable) {
                 // Abaikan jika database belum diimpor agar halaman error tetap tampil rapi

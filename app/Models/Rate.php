@@ -163,6 +163,46 @@ class Rate implements RepositoryInterface
     }
 
     /**
+     * Menghitung seluruh opsi layanan dan estimasi ongkir untuk suatu zona tujuan.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function calculateAllServicesForZone(int $zoneId, float $berat): array
+    {
+        if ($berat <= 0) {
+            return [];
+        }
+
+        $stmt = $this->db->prepare(
+            'SELECT id, zone_id, layanan, tarif_per_kg, estimasi_hari
+             FROM rates
+             WHERE zone_id = :zone_id
+             ORDER BY tarif_per_kg ASC, estimasi_hari ASC'
+        );
+        $stmt->execute(['zone_id' => $zoneId]);
+        $rows = $stmt->fetchAll();
+
+        $chargeableWeight = max(1, (int) ceil($berat));
+        $results = [];
+        foreach ($rows as $rate) {
+            $tarifPerKg = (float) $rate['tarif_per_kg'];
+            $estimasiHari = max(1, (int) $rate['estimasi_hari']);
+            $results[] = [
+                'id' => (int) $rate['id'],
+                'zone_id' => (int) $rate['zone_id'],
+                'layanan' => (string) $rate['layanan'],
+                'tarif_per_kg' => $tarifPerKg,
+                'berat_dihitung' => $chargeableWeight,
+                'ongkir' => $chargeableWeight * $tarifPerKg,
+                'estimasi_hari' => $estimasiHari,
+                'estimasi_tiba' => date('Y-m-d', strtotime('+' . $estimasiHari . ' days')),
+            ];
+        }
+
+        return $results;
+    }
+
+    /**
      * @return array<int, string>
      */
     public function getDistinctServices(): array

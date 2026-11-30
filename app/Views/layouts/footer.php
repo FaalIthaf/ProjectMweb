@@ -5,7 +5,9 @@ use App\Core\Router;
 use App\Core\Security;
 
 /** @var bool|null $includeCharts */
+/** @var string|null $layoutMode */
 $includeCharts = $includeCharts ?? false;
+$layoutMode = $layoutMode ?? 'app';
 ?>
         </div>
       </main>
@@ -20,9 +22,14 @@ $includeCharts = $includeCharts ?? false;
           </p>
         </div>
       </footer>
+    <?php if ($layoutMode === 'public'): ?>
+    </div>
+    <?php else: ?>
     </div>
   </div>
+    <?php endif; ?>
 
+  <div id="print-label-stage" class="print-label-stage" aria-hidden="true"></div>
   <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
   <div id="a11y-announcer" class="visually-hidden" aria-live="polite"></div>
 

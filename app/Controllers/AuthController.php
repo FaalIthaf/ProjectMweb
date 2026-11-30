@@ -16,11 +16,11 @@ class AuthController
     public function showLogin(): void
     {
         if (Auth::check()) {
-            Router::redirect(Auth::isAdmin() ? '/admin' : '/kurir');
+            Router::redirect(Auth::homePathForRole(Auth::role()));
         }
 
         Router::render('auth/login', [
-            'pageTitle' => 'Masuk Petugas | Orders Express',
+            'pageTitle' => 'Masuk Portal | Orders Express',
             'activeNav' => 'login',
         ]);
     }
@@ -71,7 +71,7 @@ class AuthController
             );
 
             Router::setFlash('success', 'Selamat datang, ' . $user['nama'] . '.');
-            Router::redirect($user['role'] === 'admin' ? '/admin' : '/kurir');
+            Router::redirect(Auth::homePathForRole((string) $user['role']));
         } catch (Throwable $e) {
             Router::setFlash('error', 'Gagal memproses login: ' . $e->getMessage());
             Router::redirect('/login');

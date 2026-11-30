@@ -8,7 +8,9 @@ use App\Core\Auth;
 use App\Core\Router;
 use App\Core\Security;
 use App\Models\ActivityLog;
+use App\Models\AddressBook;
 use App\Models\DeliveryProof;
+use App\Models\DropPoint;
 use App\Models\Rate;
 use App\Models\Shipment;
 use App\Models\TrackingLog;
@@ -402,6 +404,248 @@ class ApiController
         Auth::requireRole('kurir', true);
         $this->requireValidCsrf();
         $this->handleStatusUpdate($id, 'kurir');
+    }
+
+    /**
+     * Endpoint publik cek tarif ongkir semua layanan untuk zona tujuan tertentu.
+     */
+    public function publicCheckRates(): void
+    {
+        $originZoneId = (int) ($_GET['origin_zone_id'] ?? 0);
+        $destinationZoneId = (int) ($_GET['destination_zone_id'] ?? ($_GET['zone_id'] ?? 0));
+        $berat = (float) ($_GET['berat'] ?? 0);
+
+        if ($destinationZoneId <= 0 || $berat <= 0 || $berat > 1000) {
+            Router::json([
+                'ok' => false,
+                'message' => 'Pilih zona tujuan yang valid dan masukkan berat antara 0.1 hingga 1000 kg.',
+            ], 422);
+        }
+
+        try {
+            $rateModel = new Rate();
+            $destinationZone = $rateModel->findZoneById($destinationZoneId);
+            if ($destinationZone === null) {
+                Router::json(['ok' => false, 'message' => 'Zona tujuan tidak ditemukan.'], 404);
+            }
+
+            $originZone = $originZoneId > 0 ? $rateModel->findZoneById($originZoneId) : null;
+            $services = $rateModel->calculateAllServicesForZone($destinationZoneId, $berat);
+
+            if ($services === []) {
+                Router::json([
+                    'ok' => false,
+                    'message' => 'Tarif layanan untuk zona tujuan tersebut belum tersedia.',
+                ], 404);
+            }
+
+            Router::json([
+                'ok' => true,
+                'data' => [
+                    'origin_zone' => $originZone,
+                    'destination_zone' => $destinationZone,
+                    'berat_input' => $berat,
+                    'berat_dihitung' => max(1, (int) ceil($berat)),
+                    'services' => $services,
+                ],
+            ]);
+        } catch (Throwable $e) {
+            Router::json(['ok' => false, 'message' => $e->getMessage()], 500);
+        }
+    }
+
+    /**
+     * Endpoint publik pencarian & filter agen/drop point.
+     */
+    public function publicDropPoints(): void
+    {
+        try {
+            $q = trim((string) ($_GET['q'] ?? ''));
+            $zoneIdRaw = $_GET['zone_id'] ?? '';
+            $zoneId = ($zoneIdRaw !== '' && ctype_digit((string) $zoneIdRaw)) ? (int) $zoneIdRaw : null;
+            $status = trim((string) ($_GET['status'] ?? 'all'));
+
+            $dropPointModel = new DropPoint();
+            $items = $dropPointModel->search($q, $zoneId, $status);
+            $counts = $dropPointModel->getSummaryCounts();
+
+            Router::json([
+                'ok' => true,
+                'data' => [
+                    'items' => $items,
+                    'counts' => $counts,
+                ],
+            ]);
+        } catch (Throwable $e) {
+            Router::json(['ok' => false, 'message' => $e->getMessage()], 500);
+        }
+    }
+
+    /**
+     * Endpoint estimasi ongkir untuk form Buat Pengiriman Seller.
+     */
+    public function sellerEstimateRate(): void
+    {
+        Auth::requireRole('seller', true);
+
+        $zoneId = (int) ($_GET['zone_id'] ?? 0);
+        $layanan = trim((string) ($_GET['layanan'] ?? ''));
+        $berat = (float) ($_GET['berat'] ?? 0);
+
+        if ($zoneId <= 0 || $layanan === '' || $berat <= 0) {
+            Router::json([
+                'ok' => false,
+                'message' => 'Pilih zona, layanan, dan berat (> 0 kg) untuk menghitung estimasi ongkir.',
+            ], 422);
+        }
+
+        try {
+            $rateModel = new Rate();
+            $calc = $rateModel->calculateShipping($zoneId, $layanan, $berat);
+            if ($calc === null) {
+                Router::json([
+                    'ok' => false,
+                    'message' => 'Tarif untuk kombinasi zona dan layanan tersebut belum tersedia.',
+                ], 404);
+            }
+
+            Router::json(['ok' => true, 'data' => $calc]);
+        } catch (Throwable $e) {
+            Router::json(['ok' => false, 'message' => $e->getMessage()], 500);
+        }
+    }
+
+    public function sellerShipments(): void
+    {
+        Auth::requireRole('seller', true);
+
+        try {
+            $shipmentModel = new Shipment();
+            $result = $shipmentModel->searchPaginated([
+                'archived' => false,
+                'seller_id' => (int) Auth::id(),
+                'q' => (string) ($_GET['q'] ?? ''),
+                'status' => (string) ($_GET['status'] ?? ''),
+                'cod' => (string) ($_GET['cod'] ?? ''),
+                'page' => (int) ($_GET['page'] ?? 1),
+                'per_page' => (int) ($_GET['per_page'] ?? 8),
+            ]);
+
+            Router::json(['ok' => true, 'data' => $result]);
+        } catch (Throwable $e) {
+            Router::json(['ok' => false, 'message' => $e->getMessage()], 500);
+        }
+    }
+
+    public function sellerCreateShipment(): void
+    {
+        Auth::requireRole('seller', true);
+        $this->requireValidCsrf();
+
+        try {
+            $payload = $this->readRequestData();
+            $shipmentModel = new Shipment();
+            $created = $shipmentModel->createForSeller($payload, (int) Auth::id());
+
+            Router::json([
+                'ok' => true,
+                'message' => 'Order pengiriman berhasil dibuat dengan resi ' . $created['no_resi'] . '.',
+                'data' => $created,
+            ], 201);
+        } catch (InvalidArgumentException $e) {
+            Router::json(['ok' => false, 'message' => $e->getMessage()], 422);
+        } catch (Throwable $e) {
+            Router::json(['ok' => false, 'message' => $e->getMessage()], 500);
+        }
+    }
+
+    public function sellerShipmentDetail(int $id): void
+    {
+        Auth::requireRole('seller', true);
+
+        try {
+            $shipmentModel = new Shipment();
+            $shipment = $shipmentModel->findById($id);
+            if ($shipment === null) {
+                Router::json(['ok' => false, 'message' => 'Data pengiriman tidak ditemukan.'], 404);
+            }
+
+            if ((int) ($shipment['seller_id'] ?? 0) !== (int) Auth::id()) {
+                Router::json(['ok' => false, 'message' => 'Akses ditolak. Pengiriman ini bukan milik akun Anda.'], 403);
+            }
+
+            $trackingModel = new TrackingLog();
+            $proofModel = new DeliveryProof();
+
+            $shipment['timeline'] = $trackingModel->findByShipmentId($id);
+            $shipment['proof'] = $proofModel->findByShipmentId($id);
+
+            Router::json(['ok' => true, 'data' => $shipment]);
+        } catch (Throwable $e) {
+            Router::json(['ok' => false, 'message' => $e->getMessage()], 500);
+        }
+    }
+
+    public function sellerAddresses(): void
+    {
+        Auth::requireRole('seller', true);
+
+        try {
+            $tipe = trim((string) ($_GET['tipe'] ?? ''));
+            $addressModel = new AddressBook();
+            $items = $addressModel->findByUser((int) Auth::id(), $tipe);
+
+            Router::json(['ok' => true, 'data' => ['items' => $items]]);
+        } catch (Throwable $e) {
+            Router::json(['ok' => false, 'message' => $e->getMessage()], 500);
+        }
+    }
+
+    public function sellerCreateAddress(): void
+    {
+        Auth::requireRole('seller', true);
+        $this->requireValidCsrf();
+
+        try {
+            $sellerId = (int) Auth::id();
+            $payload = $this->readRequestData();
+            $addressModel = new AddressBook();
+            $created = $addressModel->create($sellerId, $payload);
+
+            $activityModel = new ActivityLog();
+            $activityModel->log($sellerId, 'SELLER_ADD_ADDRESS', 'Menambah buku alamat: ' . ($created['label'] ?? 'Alamat'));
+
+            Router::json([
+                'ok' => true,
+                'message' => 'Alamat "' . ($created['label'] ?? 'Baru') . '" berhasil disimpan.',
+                'data' => $created,
+            ], 201);
+        } catch (InvalidArgumentException $e) {
+            Router::json(['ok' => false, 'message' => $e->getMessage()], 422);
+        } catch (Throwable $e) {
+            Router::json(['ok' => false, 'message' => $e->getMessage()], 500);
+        }
+    }
+
+    public function sellerDeleteAddress(int $id): void
+    {
+        Auth::requireRole('seller', true);
+        $this->requireValidCsrf();
+
+        try {
+            $sellerId = (int) Auth::id();
+            $addressModel = new AddressBook();
+            if (!$addressModel->deleteForUser($id, $sellerId)) {
+                Router::json(['ok' => false, 'message' => 'Alamat tidak ditemukan atau bukan milik akun Anda.'], 404);
+            }
+
+            $activityModel = new ActivityLog();
+            $activityModel->log($sellerId, 'SELLER_DELETE_ADDRESS', 'Menghapus buku alamat #' . $id);
+
+            Router::json(['ok' => true, 'message' => 'Alamat berhasil dihapus dari Buku Alamat.']);
+        } catch (Throwable $e) {
+            Router::json(['ok' => false, 'message' => $e->getMessage()], 500);
+        }
     }
 
     private function handleStatusUpdate(int $id, string $actorRole): void

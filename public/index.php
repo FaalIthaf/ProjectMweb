@@ -9,6 +9,7 @@ use App\Controllers\ApiController;
 use App\Controllers\AuthController;
 use App\Controllers\HomeController;
 use App\Controllers\KurirController;
+use App\Controllers\SellerController;
 use App\Core\Auth;
 use App\Core\Router;
 
@@ -20,6 +21,9 @@ $router = new Router();
 
 // Halaman Publik & Autentikasi
 $router->get('/', [HomeController::class, 'index']);
+$router->get('/lacak', [HomeController::class, 'trackPage']);
+$router->get('/cek-ongkir', [HomeController::class, 'ratesPage']);
+$router->get('/drop-point', [HomeController::class, 'dropPointsPage']);
 $router->get('/login', [AuthController::class, 'showLogin']);
 $router->post('/login', [AuthController::class, 'login']);
 $router->post('/logout', [AuthController::class, 'logout']);
@@ -42,9 +46,20 @@ $router->get('/admin/logs', [AdminController::class, 'logs']);
 $router->get('/kurir', [KurirController::class, 'dashboard']);
 $router->get('/kurir/history', [KurirController::class, 'history']);
 
+// Halaman Member / Seller
+$router->get('/seller', [SellerController::class, 'dashboard']);
+$router->get('/seller/shipments', [SellerController::class, 'shipments']);
+$router->get('/seller/shipments/create', [SellerController::class, 'createShipmentForm']);
+$router->post('/seller/shipments/store', [SellerController::class, 'storeShipment']);
+$router->get('/seller/addresses', [SellerController::class, 'addresses']);
+$router->post('/seller/addresses/store', [SellerController::class, 'storeAddress']);
+$router->post('/seller/addresses/{id}/delete', [SellerController::class, 'deleteAddress']);
+
 // Endpoint JSON API
 $router->get('/api/track', [ApiController::class, 'track']);
 $router->get('/api/rates/estimate', [ApiController::class, 'estimateRate']);
+$router->get('/api/public/rates/check', [ApiController::class, 'publicCheckRates']);
+$router->get('/api/public/drop-points', [ApiController::class, 'publicDropPoints']);
 
 $router->get('/api/admin/dashboard', [ApiController::class, 'adminDashboard']);
 $router->get('/api/admin/shipments', [ApiController::class, 'adminShipments']);
@@ -60,6 +75,14 @@ $router->get('/api/kurir/shipments', [ApiController::class, 'kurirShipments']);
 $router->get('/api/kurir/history', [ApiController::class, 'kurirHistory']);
 $router->get('/api/kurir/shipments/{id}', [ApiController::class, 'kurirShipmentDetail']);
 $router->post('/api/kurir/shipments/{id}/status', [ApiController::class, 'kurirUpdateStatus']);
+
+$router->get('/api/seller/rates/estimate', [ApiController::class, 'sellerEstimateRate']);
+$router->get('/api/seller/shipments', [ApiController::class, 'sellerShipments']);
+$router->post('/api/seller/shipments', [ApiController::class, 'sellerCreateShipment']);
+$router->get('/api/seller/shipments/{id}', [ApiController::class, 'sellerShipmentDetail']);
+$router->get('/api/seller/addresses', [ApiController::class, 'sellerAddresses']);
+$router->post('/api/seller/addresses', [ApiController::class, 'sellerCreateAddress']);
+$router->post('/api/seller/addresses/{id}/delete', [ApiController::class, 'sellerDeleteAddress']);
 
 try {
     $router->dispatch(

@@ -75,7 +75,7 @@ if ($activeStepIndex === false) {
       <strong class="kpi-big mono-text js-counter" data-target="<?= (int) ($stats['total_terkirim'] ?? 0) ?>"><?= (int) ($stats['total_terkirim'] ?? 0) ?></strong>
       <span class="pill-tag pill-outline-dark">Tertunda: <?= (int) ($stats['tertunda_atau_gagal'] ?? 0) ?></span>
     </div>
-    <p class="kpi-foot">Akumulasi Ongkir: <strong class="mono-text">Rp <?= Security::e(number_format((float) ($stats['total_omzet'] ?? 0), 0, ',', '.')) ?></strong></p>
+    <p class="kpi-foot">Akumulasi Ongkir: <strong class="mono-text js-rupiah-counter" data-target="<?= (int) round((float) ($stats['total_omzet'] ?? 0)) ?>">Rp <?= Security::e(number_format((float) ($stats['total_omzet'] ?? 0), 0, ',', '.')) ?></strong></p>
   </article>
 </section>
 
@@ -177,10 +177,11 @@ if ($activeStepIndex === false) {
         </div>
       </div>
 
-      <ol class="step-progress" aria-label="Progres Status Paket Sorotan">
+      <?php $progressRatio = count($steps) > 1 ? round($activeStepIndex / (count($steps) - 1), 4) : 0; ?>
+      <ol class="step-progress" aria-label="Progres Status Paket Sorotan" style="--progress-ratio: <?= Security::e((string) $progressRatio) ?>;">
         <?php foreach ($steps as $idx => $stepLabel): ?>
           <?php $done = $idx <= $activeStepIndex; $current = $idx === $activeStepIndex; ?>
-          <li class="step-node<?= $done ? ' is-done' : '' ?><?= $current ? ' is-current' : '' ?>" title="<?= Security::e($stepLabel) ?>">
+          <li class="step-node<?= $done ? ' is-done' : '' ?><?= $current ? ' is-current' : '' ?>" style="--step-idx: <?= (int) $idx ?>;" title="<?= Security::e($stepLabel) ?>">
             <span class="step-dot" aria-hidden="true"><?= $done ? '✓' : ($idx + 1) ?></span>
             <span class="step-text"><?= Security::e($stepLabel) ?></span>
           </li>

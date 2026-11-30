@@ -169,6 +169,8 @@ class Shipment implements RepositoryInterface
         $dateFrom = trim((string) ($filters['date_from'] ?? ''));
         $dateTo = trim((string) ($filters['date_to'] ?? ''));
         $kurirId = isset($filters['kurir_id']) && $filters['kurir_id'] !== '' ? (int) $filters['kurir_id'] : null;
+        $sellerId = isset($filters['seller_id']) && $filters['seller_id'] !== '' ? (int) $filters['seller_id'] : null;
+        $codFilter = trim((string) ($filters['cod'] ?? ''));
 
         $page = max(1, (int) ($filters['page'] ?? 1));
         $perPage = max(1, min(50, (int) ($filters['per_page'] ?? 8)));
@@ -208,6 +210,17 @@ class Shipment implements RepositoryInterface
         if ($kurirId !== null) {
             $where[] = 's.kurir_id = :kurir_id';
             $params['kurir_id'] = $kurirId;
+        }
+
+        if ($sellerId !== null) {
+            $where[] = 's.seller_id = :seller_id';
+            $params['seller_id'] = $sellerId;
+        }
+
+        if ($codFilter === 'cod') {
+            $where[] = 's.is_cod = 1';
+        } elseif ($codFilter === 'non_cod') {
+            $where[] = 's.is_cod = 0';
         }
 
         $whereSql = implode(' AND ', $where);
@@ -793,6 +806,186 @@ class Shipment implements RepositoryInterface
         $stmt->execute();
 
         return array_map(static fn(array $r): string => (string) $r['no_resi'], $stmt->fetchAll());
+    }
+
+    /**
+     * Membuat pengiriman baru oleh Member / Seller dengan dukungan COD opsional,
+     * nomor resi acak unik, log awal "Diterima Gudang", dan catatan audit trail.
+     *
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
+     */
+    public function createForSeller(array $data, int $sellerId): array
+    {
+        $namaBarang = trim((string) ($data['nama_barang'] ?? ''));
+        $pengirimNama = trim((string) ($data['pengirim_nama'] ?? ''));
+        $penerimaNama = trim((string) ($data['penerima_nama'] ?? ''));
+        $penerimaTelp = trim((string) ($data['penerima_telp'] ?? ''));
+        $alamatTujuan = trim((string) ($data['alamat_tujuan'] ?? ''));
+        $zoneId = (int) ($data['zone_id'] ?? 0);
+        $berat = (float) ($data['berat'] ?? 0);
+        $layanan = trim((string) ($data['layanan'] ?? ''));
+        $isCod = !empty($data['is_cod']) && (string) $data['is_cod'] !== '0';
+        $codNominal = $isCod ? (float) ($data['cod_nominal'] ?? 0) : 0.0;
+
+        if ($namaBarang === '' || $pengirimNama === '' || $penerimaNama === '' || $penerimaTelp === '' || $alamatTujuan === '') {
+            throw new InvalidArgumentException('Seluruh kolom data barang, pengirim, dan penerima wajib diisi.');
+        }
+
+        if ($berat <= 0 || $berat > 1000) {
+            throw new InvalidArgumentException('Berat barang harus lebih dari 0 kg dan maksimal 1000 kg.');
+        }
+
+        if ($isCod && ($codNominal < 1000 || $codNominal > 50000000)) {
+            throw new InvalidArgumentException('Nominal COD harus antara Rp 1.000 hingga Rp 50.000.000.');
+        }
+
+        $rateModel = new Rate($this->db);
+        $zone = $rateModel->findZoneById($zoneId);
+        if ($zone === null) {
+            throw new InvalidArgumentException('Zona tujuan tidak valid.');
+        }
+
+        $calc = $rateModel->calculateShipping($zoneId, $layanan, $berat);
+        if ($calc === null) {
+            throw new InvalidArgumentException('Kombinasi zona dan jenis layanan tidak tersedia.');
+        }
+
+        $this->db->beginTransaction();
+        try {
+            $noResi = $this->generateUniqueResi();
+            $initialStatus = 'Diterima Gudang';
+
+            $stmt = $this->db->prepare(
+                'INSERT INTO shipments
+                 (no_resi, nama_barang, pengirim_nama, penerima_nama, penerima_telp, alamat_tujuan,
+                  zone_id, berat, layanan, ongkir, estimasi_tiba, status_terakhir, kurir_id, seller_id, is_cod, cod_nominal)
+                 VALUES
+                 (:no_resi, :nama_barang, :pengirim_nama, :penerima_nama, :penerima_telp, :alamat_tujuan,
+                  :zone_id, :berat, :layanan, :ongkir, :estimasi_tiba, :status_terakhir, NULL, :seller_id, :is_cod, :cod_nominal)'
+            );
+            $stmt->execute([
+                'no_resi' => $noResi,
+                'nama_barang' => $namaBarang,
+                'pengirim_nama' => $pengirimNama,
+                'penerima_nama' => $penerimaNama,
+                'penerima_telp' => $penerimaTelp,
+                'alamat_tujuan' => $alamatTujuan,
+                'zone_id' => $zoneId,
+                'berat' => $berat,
+                'layanan' => $layanan,
+                'ongkir' => $calc['ongkir'],
+                'estimasi_tiba' => $calc['estimasi_tiba'],
+                'status_terakhir' => $initialStatus,
+                'seller_id' => $sellerId,
+                'is_cod' => $isCod ? 1 : 0,
+                'cod_nominal' => $codNominal,
+            ]);
+
+            $shipmentId = (int) $this->db->lastInsertId();
+
+            $codInfo = $isCod ? ' · COD Rp ' . number_format($codNominal, 0, ',', '.') : '';
+            $trackingModel = new TrackingLog($this->db);
+            $trackingModel->create(
+                $shipmentId,
+                $initialStatus,
+                'Order Online Seller — Menunggu Pickup/Drop Off',
+                sprintf(
+                    'Order dibuat oleh seller %s (%s - %s, estimasi tiba %s%s).',
+                    $pengirimNama,
+                    $zone['nama_zona'],
+                    $layanan,
+                    $calc['estimasi_tiba'],
+                    $codInfo
+                ),
+                $sellerId
+            );
+
+            $activityModel = new ActivityLog($this->db);
+            $activityModel->log(
+                $sellerId,
+                'SELLER_CREATE_SHIPMENT',
+                sprintf('Seller membuat resi %s untuk %s (%s, %s%s)', $noResi, $penerimaNama, $zone['nama_zona'], $layanan, $codInfo)
+            );
+
+            $this->db->commit();
+
+            return $this->findById($shipmentId) ?? ['id' => $shipmentId, 'no_resi' => $noResi];
+        } catch (Throwable $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Ringkasan statistik paket & COD milik Member / Seller.
+     *
+     * @return array<string, int|float>
+     */
+    public function getSellerStats(int $sellerId): array
+    {
+        $stmt = $this->db->prepare(
+            "SELECT
+                COUNT(*) AS total_paket,
+                SUM(CASE WHEN deleted_at IS NULL AND status_terakhir IN ('Diterima Gudang', 'Dikemas', 'Dalam Perjalanan', 'Sedang Diantar') THEN 1 ELSE 0 END) AS dalam_pengiriman,
+                SUM(CASE WHEN status_terakhir = 'Terkirim' THEN 1 ELSE 0 END) AS terkirim,
+                SUM(CASE WHEN status_terakhir IN ('Gagal Kirim', 'Retur') THEN 1 ELSE 0 END) AS gagal_atau_retur,
+                COALESCE(SUM(ongkir), 0) AS total_ongkir,
+                SUM(CASE WHEN is_cod = 1 THEN 1 ELSE 0 END) AS cod_count,
+                COALESCE(SUM(CASE WHEN is_cod = 1 THEN cod_nominal ELSE 0 END), 0) AS cod_total,
+                COALESCE(SUM(CASE WHEN is_cod = 1 AND status_terakhir = 'Terkirim' THEN cod_nominal ELSE 0 END), 0) AS cod_terkirim,
+                COALESCE(SUM(CASE WHEN is_cod = 1 AND status_terakhir IN ('Diterima Gudang', 'Dikemas', 'Dalam Perjalanan', 'Sedang Diantar') THEN cod_nominal ELSE 0 END), 0) AS cod_berjalan,
+                SUM(CASE WHEN DATE(created_at) = CURDATE() THEN 1 ELSE 0 END) AS dibuat_hari_ini
+             FROM shipments
+             WHERE seller_id = :seller_id"
+        );
+        $stmt->execute(['seller_id' => $sellerId]);
+        $row = $stmt->fetch();
+
+        return [
+            'total_paket' => (int) ($row['total_paket'] ?? 0),
+            'dalam_pengiriman' => (int) ($row['dalam_pengiriman'] ?? 0),
+            'terkirim' => (int) ($row['terkirim'] ?? 0),
+            'gagal_atau_retur' => (int) ($row['gagal_atau_retur'] ?? 0),
+            'total_ongkir' => (float) ($row['total_ongkir'] ?? 0),
+            'cod_count' => (int) ($row['cod_count'] ?? 0),
+            'cod_total' => (float) ($row['cod_total'] ?? 0),
+            'cod_terkirim' => (float) ($row['cod_terkirim'] ?? 0),
+            'cod_berjalan' => (float) ($row['cod_berjalan'] ?? 0),
+            'dibuat_hari_ini' => (int) ($row['dibuat_hari_ini'] ?? 0),
+        ];
+    }
+
+    public function countActiveForSeller(int $sellerId): int
+    {
+        $stmt = $this->db->prepare(
+            "SELECT COUNT(*) FROM shipments WHERE seller_id = :seller_id AND deleted_at IS NULL AND status_terakhir NOT IN ('Terkirim', 'Retur')"
+        );
+        $stmt->execute(['seller_id' => $sellerId]);
+        return (int) $stmt->fetchColumn();
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function getRecentForSeller(int $sellerId, int $limit = 5): array
+    {
+        $stmt = $this->db->prepare(
+            'SELECT s.*, z.nama_zona, u.nama AS kurir_nama
+             FROM shipments s
+             INNER JOIN zones z ON z.id = s.zone_id
+             LEFT JOIN users u ON u.id = s.kurir_id
+             WHERE s.seller_id = :seller_id
+             ORDER BY s.created_at DESC, s.id DESC
+             LIMIT :limit'
+        );
+        $stmt->bindValue(':seller_id', $sellerId, PDO::PARAM_INT);
+        $stmt->bindValue(':limit', max(1, $limit), PDO::PARAM_INT);
+        $stmt->execute();
+
+        return $stmt->fetchAll();
     }
 
     private function generateUniqueResi(): string

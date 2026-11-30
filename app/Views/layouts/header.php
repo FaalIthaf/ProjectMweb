@@ -1,26 +1,29 @@
 <?php
 declare(strict_types=1);
 
+use App\Core\Auth;
 use App\Core\Router;
 use App\Core\Security;
 
 /** @var string $pageTitle */
 /** @var string|null $activeNav */
+/** @var string|null $layoutMode */
 /** @var array{id:int,nama:string,email:string,role:string}|null $currentUser */
 /** @var array{type:string,message:string}|null $flash */
 /** @var string $csrfToken */
-/** @var array{dalam_proses:int,tertunda:int,arsip:int,tugas_kurir:int}|null $sidebarStats */
+/** @var array{dalam_proses:int,tertunda:int,arsip:int,tugas_kurir:int,paket_seller:int}|null $sidebarStats */
 
 $baseUrl = Router::baseUrl();
 $activeNav = $activeNav ?? '';
+$layoutMode = $layoutMode ?? 'app';
 $pageTitle = $pageTitle ?? 'Orders Express — Sistem Logistik & Pelacakan Pengiriman Barang Lokal';
-$sidebarStats = $sidebarStats ?? ['dalam_proses' => 0, 'tertunda' => 0, 'arsip' => 0, 'tugas_kurir' => 0];
+$sidebarStats = $sidebarStats ?? ['dalam_proses' => 0, 'tertunda' => 0, 'arsip' => 0, 'tugas_kurir' => 0, 'paket_seller' => 0];
 ?>
 <!DOCTYPE html>
 <html lang="id" data-base-url="<?= Security::e($baseUrl) ?>" data-csrf-token="<?= Security::e($csrfToken) ?>" data-theme="dark">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark light">
   <script>
     (function () {
@@ -43,8 +46,95 @@ $sidebarStats = $sidebarStats ?? ['dalam_proses' => 0, 'tertunda' => 0, 'arsip' 
   <link rel="stylesheet" href="<?= Security::e(Router::asset('css/style.css')) ?>">
 </head>
 <body>
+  <div id="page-progress-bar" class="page-progress-bar" aria-hidden="true"></div>
   <a href="#main-content" class="skip-link visually-hidden">Lewati ke konten utama</a>
 
+  <?php if ($layoutMode === 'public'): ?>
+    <div class="public-shell">
+      <header class="public-navbar">
+        <div class="page-container public-navbar-inner">
+          <a href="<?= Security::e(Router::url('/')) ?>" class="brand-link">
+            <span class="brand-mark" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 2 3 7v10l9 5 9-5V7l-9-5Z"></path>
+                <path d="M3 7l9 5 9-5"></path>
+                <path d="M12 12v10"></path>
+              </svg>
+            </span>
+            <span class="brand-text">
+              <strong class="brand-name">Orders Express</strong>
+              <span class="brand-sub">Logistik Lokal</span>
+            </span>
+          </a>
+
+          <nav id="public-nav-drawer" class="public-nav-links" aria-label="Navigasi Publik">
+            <a href="<?= Security::e(Router::url('/')) ?>" class="public-nav-link<?= $activeNav === 'home' ? ' is-active' : '' ?>"<?= $activeNav === 'home' ? ' aria-current="page"' : '' ?>>Beranda</a>
+            <a href="<?= Security::e(Router::url('/lacak')) ?>" class="public-nav-link<?= $activeNav === 'track' ? ' is-active' : '' ?>"<?= $activeNav === 'track' ? ' aria-current="page"' : '' ?>>Lacak Paket</a>
+            <a href="<?= Security::e(Router::url('/cek-ongkir')) ?>" class="public-nav-link<?= $activeNav === 'rates' ? ' is-active' : '' ?>"<?= $activeNav === 'rates' ? ' aria-current="page"' : '' ?>>Cek Ongkir</a>
+            <a href="<?= Security::e(Router::url('/drop-point')) ?>" class="public-nav-link<?= $activeNav === 'drop_points' ? ' is-active' : '' ?>"<?= $activeNav === 'drop_points' ? ' aria-current="page"' : '' ?>>Drop Point</a>
+          </nav>
+
+          <div class="public-nav-actions">
+            <button
+              type="button"
+              id="theme-toggle-pill"
+              class="theme-switch-pill theme-switch-compact"
+              aria-pressed="true"
+              aria-label="Ganti mode tampilan Terang atau Gelap"
+            >
+              <span class="theme-thumb" aria-hidden="true"></span>
+              <span class="theme-opt theme-opt-dark">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                  <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+                </svg>
+                <span class="theme-text">Dark</span>
+              </span>
+              <span class="theme-opt theme-opt-light">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                  <circle cx="12" cy="12" r="4"></circle>
+                  <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+                </svg>
+                <span class="theme-text">Light</span>
+              </span>
+            </button>
+
+            <?php if ($currentUser !== null): ?>
+              <a href="<?= Security::e(Router::url(Auth::homePathForRole($currentUser['role']))) ?>" class="btn-pill btn-neon-lime btn-sm">
+                Dashboard
+              </a>
+            <?php else: ?>
+              <a href="<?= Security::e(Router::url('/login')) ?>" class="btn-pill btn-neon-lime btn-sm">
+                Login
+              </a>
+            <?php endif; ?>
+
+            <button
+              type="button"
+              id="public-mobile-toggle"
+              class="btn-pill btn-surface btn-sm public-mobile-toggle"
+              aria-expanded="false"
+              aria-controls="public-nav-drawer"
+              aria-label="Buka atau tutup menu navigasi"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                <line x1="3" y1="6" x2="21" y2="6"></line>
+                <line x1="3" y1="12" x2="21" y2="12"></line>
+                <line x1="3" y1="18" x2="21" y2="18"></line>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main class="site-main">
+        <div class="page-container">
+          <?php if ($flash !== null): ?>
+            <div class="alert alert-<?= $flash['type'] === 'success' ? 'success' : 'error' ?>" role="status">
+              <span class="alert-icon" aria-hidden="true"><?= $flash['type'] === 'success' ? '✓' : '!' ?></span>
+              <span><?= Security::e($flash['message']) ?></span>
+            </div>
+          <?php endif; ?>
+  <?php else: ?>
   <div class="app-shell">
     <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
 
@@ -229,14 +319,103 @@ $sidebarStats = $sidebarStats ?? ['dalam_proses' => 0, 'tertunda' => 0, 'arsip' 
               </a>
             </li>
 
+          <?php elseif ($currentUser !== null && $currentUser['role'] === 'seller'): ?>
+            <li>
+              <a href="<?= Security::e(Router::url('/seller')) ?>" class="sidebar-link<?= $activeNav === 'seller_dashboard' ? ' is-active' : '' ?>"<?= $activeNav === 'seller_dashboard' ? ' aria-current="page"' : '' ?>>
+                <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="3" y="3" width="7" height="9" rx="2"></rect>
+                  <rect x="14" y="3" width="7" height="5" rx="2"></rect>
+                  <rect x="14" y="12" width="7" height="9" rx="2"></rect>
+                  <rect x="3" y="16" width="7" height="5" rx="2"></rect>
+                </svg>
+                <span class="nav-label">Ringkasan</span>
+              </a>
+            </li>
+
+            <li>
+              <a href="<?= Security::e(Router::url('/seller/shipments/create')) ?>" class="sidebar-link<?= $activeNav === 'seller_create' ? ' is-active' : '' ?>"<?= $activeNav === 'seller_create' ? ' aria-current="page"' : '' ?>>
+                <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9"></circle>
+                  <path d="M12 8v8"></path>
+                  <path d="M8 12h8"></path>
+                </svg>
+                <span class="nav-label">Buat Pengiriman</span>
+              </a>
+            </li>
+
+            <li>
+              <a href="<?= Security::e(Router::url('/seller/shipments')) ?>" class="sidebar-link<?= $activeNav === 'seller_shipments' ? ' is-active' : '' ?>"<?= $activeNav === 'seller_shipments' ? ' aria-current="page"' : '' ?>>
+                <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"></path>
+                  <path d="m3.3 7 8.7 5 8.7-5"></path>
+                  <path d="M12 22V12"></path>
+                </svg>
+                <span class="nav-label">Riwayat &amp; Resi</span>
+                <?php if ((int) $sidebarStats['paket_seller'] > 0): ?>
+                  <span class="nav-pill-count mono-text"><?= (int) $sidebarStats['paket_seller'] ?></span>
+                <?php endif; ?>
+              </a>
+            </li>
+
+            <li>
+              <a href="<?= Security::e(Router::url('/seller/addresses')) ?>" class="sidebar-link<?= $activeNav === 'seller_addresses' ? ' is-active' : '' ?>"<?= $activeNav === 'seller_addresses' ? ' aria-current="page"' : '' ?>>
+                <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"></path>
+                  <circle cx="12" cy="10" r="2.5"></circle>
+                </svg>
+                <span class="nav-label">Buku Alamat</span>
+              </a>
+            </li>
+
+            <li>
+              <a href="<?= Security::e(Router::url('/')) ?>" class="sidebar-link">
+                <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9"></circle>
+                  <path d="M3 12h18"></path>
+                  <path d="M12 3a14 14 0 0 1 0 18"></path>
+                  <path d="M12 3a14 14 0 0 0 0 18"></path>
+                </svg>
+                <span class="nav-label">Beranda Publik</span>
+              </a>
+            </li>
+
           <?php else: ?>
             <li>
-              <a href="<?= Security::e(Router::url('/')) ?>" class="sidebar-link<?= $activeNav === 'track' ? ' is-active' : '' ?>"<?= $activeNav === 'track' ? ' aria-current="page"' : '' ?>>
+              <a href="<?= Security::e(Router::url('/')) ?>" class="sidebar-link<?= $activeNav === 'home' ? ' is-active' : '' ?>"<?= $activeNav === 'home' ? ' aria-current="page"' : '' ?>>
+                <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+                </svg>
+                <span class="nav-label">Beranda</span>
+              </a>
+            </li>
+
+            <li>
+              <a href="<?= Security::e(Router::url('/lacak')) ?>" class="sidebar-link<?= $activeNav === 'track' ? ' is-active' : '' ?>"<?= $activeNav === 'track' ? ' aria-current="page"' : '' ?>>
                 <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <circle cx="11" cy="11" r="7"></circle>
                   <path d="m20 20-3.5-3.5"></path>
                 </svg>
                 <span class="nav-label">Cek Resi</span>
+              </a>
+            </li>
+
+            <li>
+              <a href="<?= Security::e(Router::url('/cek-ongkir')) ?>" class="sidebar-link<?= $activeNav === 'rates' ? ' is-active' : '' ?>"<?= $activeNav === 'rates' ? ' aria-current="page"' : '' ?>>
+                <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82Z"></path>
+                  <circle cx="7" cy="7" r="1.5"></circle>
+                </svg>
+                <span class="nav-label">Cek Ongkir</span>
+              </a>
+            </li>
+
+            <li>
+              <a href="<?= Security::e(Router::url('/drop-point')) ?>" class="sidebar-link<?= $activeNav === 'drop_points' ? ' is-active' : '' ?>"<?= $activeNav === 'drop_points' ? ' aria-current="page"' : '' ?>>
+                <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 21s-6-5.33-6-10a6 6 0 1 1 12 0c0 4.67-6 10-6 10Z"></path>
+                  <circle cx="12" cy="11" r="2"></circle>
+                </svg>
+                <span class="nav-label">Drop Point</span>
               </a>
             </li>
 
@@ -260,7 +439,12 @@ $sidebarStats = $sidebarStats ?? ['dalam_proses' => 0, 'tertunda' => 0, 'arsip' 
             <div class="user-avatar" aria-hidden="true"><?= Security::e(strtoupper(substr($currentUser['nama'], 0, 1))) ?></div>
             <div class="user-meta">
               <strong class="user-name"><?= Security::e($currentUser['nama']) ?></strong>
-              <span class="user-role-tag"><?= Security::e($currentUser['role'] === 'admin' ? 'Admin Gudang' : 'Kurir Pengantar') ?></span>
+              <span class="user-role-tag"><?= Security::e(match ($currentUser['role']) {
+                  'admin' => 'Admin Gudang',
+                  'kurir' => 'Kurir Pengantar',
+                  'seller' => 'Member / Seller',
+                  default => 'Pengguna',
+              }) ?></span>
             </div>
             <form action="<?= Security::e(Router::url('/logout')) ?>" method="POST" class="logout-form">
               <input type="hidden" name="csrf_token" value="<?= Security::e($csrfToken) ?>">
@@ -282,6 +466,7 @@ $sidebarStats = $sidebarStats ?? ['dalam_proses' => 0, 'tertunda' => 0, 'arsip' 
           aria-pressed="true"
           aria-label="Ganti mode tampilan Terang atau Gelap"
         >
+          <span class="theme-thumb" aria-hidden="true"></span>
           <span class="theme-opt theme-opt-dark">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
               <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
@@ -320,3 +505,4 @@ $sidebarStats = $sidebarStats ?? ['dalam_proses' => 0, 'tertunda' => 0, 'arsip' 
               <span><?= Security::e($flash['message']) ?></span>
             </div>
           <?php endif; ?>
+  <?php endif; ?>

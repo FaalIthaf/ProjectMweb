@@ -15,7 +15,8 @@ use App\Core\Security;
     <p class="lead">Masukkan nomor resi untuk memantau posisi paket, estimasi tiba, dan riwayat perjalanan secara real-time.</p>
   </div>
   <div class="topbar-controls">
-    <a href="<?= Security::e(Router::url('/login')) ?>" class="btn-pill btn-surface">Portal Petugas</a>
+    <a href="<?= Security::e(Router::url('/cek-ongkir')) ?>" class="btn-pill btn-surface">Cek Ongkir</a>
+    <a href="<?= Security::e(Router::url('/drop-point')) ?>" class="btn-pill btn-surface">Drop Point</a>
   </div>
 </section>
 

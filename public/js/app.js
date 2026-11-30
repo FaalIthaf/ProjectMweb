@@ -39,10 +39,112 @@
     if (!region) return;
     const item = document.createElement('div');
     item.className = `toast-item toast-${type}`;
-    item.textContent = message;
+    const iconChar = type === 'success' ? '✓' : type === 'error' ? '!' : 'i';
+    item.innerHTML = `
+      <span class="toast-icon" aria-hidden="true">${iconChar}</span>
+      <span class="toast-text">${escapeHtml(message)}</span>
+      <span class="toast-progress" aria-hidden="true"></span>
+    `;
     region.appendChild(item);
-    setTimeout(() => item.remove(), 4200);
+
+    const dismiss = () => {
+      if (!item.isConnected || item.classList.contains('is-leaving')) return;
+      if (prefersReducedMotion) {
+        item.remove();
+        return;
+      }
+      item.classList.add('is-leaving');
+      item.addEventListener('animationend', () => item.remove(), { once: true });
+      setTimeout(() => item.remove(), 350);
+    };
+
+    setTimeout(dismiss, 3950);
   };
+
+  const setButtonLoading = (btn, isLoading, loadingText = 'Memproses...') => {
+    if (!btn) return;
+    if (isLoading) {
+      if (!btn.dataset.originalLabel) {
+        btn.dataset.originalLabel = btn.textContent.trim();
+      }
+      btn.disabled = true;
+      btn.classList.add('is-loading');
+      btn.textContent = loadingText;
+    } else {
+      btn.disabled = false;
+      btn.classList.remove('is-loading');
+      if (btn.dataset.originalLabel) {
+        btn.textContent = btn.dataset.originalLabel;
+      }
+    }
+  };
+
+  const spawnCelebrationSparks = (anchorEl) => {
+    if (prefersReducedMotion || !anchorEl) return;
+    const rect = anchorEl.getBoundingClientRect();
+    if (!rect.width && !rect.height) return;
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const colors = ['#FF7A1A', '#22C55E', '#FFB067', '#FFFFFF'];
+
+    for (let i = 0; i < 12; i++) {
+      const spark = document.createElement('span');
+      spark.className = 'motion-spark';
+      const angle = (Math.PI * 2 * i) / 12 + (Math.random() - 0.5) * 0.35;
+      const dist = 28 + Math.random() * 38;
+      spark.style.left = `${cx}px`;
+      spark.style.top = `${cy}px`;
+      spark.style.background = colors[i % colors.length];
+      spark.style.setProperty('--dx', `${Math.round(Math.cos(angle) * dist)}px`);
+      spark.style.setProperty('--dy', `${Math.round(Math.sin(angle) * dist)}px`);
+      document.body.appendChild(spark);
+      spark.addEventListener('animationend', () => spark.remove(), { once: true });
+      setTimeout(() => spark.remove(), 760);
+    }
+  };
+
+  const createPageProgressController = () => {
+    let activeCount = 0;
+    let showTimer = null;
+    let hideTimer = null;
+
+    const getBar = () => document.querySelector('#page-progress-bar');
+
+    const start = () => {
+      if (prefersReducedMotion) return;
+      activeCount += 1;
+      if (activeCount > 1) return;
+      clearTimeout(hideTimer);
+      clearTimeout(showTimer);
+      showTimer = setTimeout(() => {
+        const bar = getBar();
+        if (!bar) return;
+        bar.classList.remove('is-done');
+        void bar.offsetWidth;
+        bar.classList.add('is-loading');
+      }, 120);
+    };
+
+    const done = (immediate = false) => {
+      if (prefersReducedMotion) return;
+      activeCount = Math.max(0, activeCount - 1);
+      if (activeCount > 0 && !immediate) return;
+      activeCount = 0;
+      clearTimeout(showTimer);
+      const bar = getBar();
+      if (!bar) return;
+      if (bar.classList.contains('is-loading')) {
+        bar.classList.remove('is-loading');
+        bar.classList.add('is-done');
+        clearTimeout(hideTimer);
+        hideTimer = setTimeout(() => bar.classList.remove('is-done'), 460);
+      }
+    };
+
+    return { start, done };
+  };
+
+  const pageProgress = createPageProgressController();
 
   const renderSkeletonRows = (tbody, colSpan, rowCount = 4) => {
     if (!tbody) return;
@@ -68,30 +170,35 @@
       headers.set('X-CSRF-Token', CSRF_TOKEN);
     }
 
-    const response = await fetch(apiUrl(path), {
-      ...options,
-      method,
-      headers,
-      credentials: 'same-origin',
-    });
-
-    let data = null;
+    pageProgress.start();
     try {
-      data = await response.json();
-    } catch {
-      data = null;
-    }
+      const response = await fetch(apiUrl(path), {
+        ...options,
+        method,
+        headers,
+        credentials: 'same-origin',
+      });
 
-    if (!response.ok) {
-      const msg = data?.message || `Permintaan gagal dengan kode HTTP ${response.status}.`;
-      throw new Error(msg);
-    }
+      let data = null;
+      try {
+        data = await response.json();
+      } catch {
+        data = null;
+      }
 
-    if (data && data.ok === false) {
-      throw new Error(data.message || 'Operasi gagal dijalankan.');
-    }
+      if (!response.ok) {
+        const msg = data?.message || `Permintaan gagal dengan kode HTTP ${response.status}.`;
+        throw new Error(msg);
+      }
 
-    return data;
+      if (data && data.ok === false) {
+        throw new Error(data.message || 'Operasi gagal dijalankan.');
+      }
+
+      return data;
+    } finally {
+      pageProgress.done();
+    }
   };
 
   // Theme Switch (Light / Dark) dengan localStorage + sinkron <meta name="color-scheme">
@@ -116,9 +223,17 @@
     const current = root.dataset.theme === 'light' ? 'light' : 'dark';
     applyTheme(current);
 
+    let themeMorphTimer = null;
     if (toggleBtn) {
       toggleBtn.addEventListener('click', () => {
         const next = root.dataset.theme === 'light' ? 'dark' : 'light';
+        if (!prefersReducedMotion) {
+          root.classList.add('theme-transitioning');
+          clearTimeout(themeMorphTimer);
+          themeMorphTimer = setTimeout(() => {
+            root.classList.remove('theme-transitioning');
+          }, 380);
+        }
         try {
           localStorage.setItem('oe_theme', next);
         } catch {
@@ -164,16 +279,23 @@
       sidebar.classList.remove('is-mobile-open');
       drawerBtn?.setAttribute('aria-expanded', 'false');
       if (backdrop) backdrop.hidden = true;
+      document.body.classList.remove('has-drawer-open');
     };
 
     drawerBtn?.addEventListener('click', () => {
       const open = sidebar.classList.toggle('is-mobile-open');
       drawerBtn.setAttribute('aria-expanded', String(open));
       if (backdrop) backdrop.hidden = !open;
+      document.body.classList.toggle('has-drawer-open', open);
     });
 
     mobileClose?.addEventListener('click', closeDrawer);
     backdrop?.addEventListener('click', closeDrawer);
+    window.addEventListener('resize', () => {
+      if (window.innerWidth > 960 && sidebar.classList.contains('is-mobile-open')) {
+        closeDrawer();
+      }
+    });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && sidebar.classList.contains('is-mobile-open')) {
         closeDrawer();
@@ -181,31 +303,244 @@
     });
   };
 
-  // Animasi Counter Angka KPI
+  // Animasi Counter Angka KPI & Rupiah
   const animateCounters = () => {
-    const counters = document.querySelectorAll('.js-counter');
+    const counters = document.querySelectorAll('.js-counter, .js-rupiah-counter');
     if (!counters.length || prefersReducedMotion) return;
 
-    counters.forEach((el) => {
-      const target = Number(el.dataset.target || el.textContent || 0);
+    const runCounter = (el) => {
+      if (el.dataset.counted === '1') return;
+      el.dataset.counted = '1';
+      const isRupiah = el.classList.contains('js-rupiah-counter');
+      const target = Number(el.dataset.target || 0);
       if (!Number.isFinite(target) || target <= 0) return;
 
-      const duration = 550;
+      const duration = 780;
       const startTime = performance.now();
 
       const tick = (now) => {
         const progress = Math.min(1, (now - startTime) / duration);
-        const eased = 1 - Math.pow(1 - progress, 3);
-        el.textContent = String(Math.round(target * eased));
+        const eased = progress === 1 ? 1 : 1 - Math.pow(2, -10 * progress);
+        const current = Math.round(target * eased);
+        el.textContent = isRupiah ? formatRupiah(current) : String(current);
         if (progress < 1) {
           requestAnimationFrame(tick);
         } else {
-          el.textContent = String(target);
+          el.textContent = isRupiah ? formatRupiah(target) : String(target);
+          el.classList.add('is-counted');
+          setTimeout(() => el.classList.remove('is-counted'), 380);
         }
       };
 
       requestAnimationFrame(tick);
+    };
+
+    if ('IntersectionObserver' in window) {
+      const obs = new IntersectionObserver(
+        (entries) => {
+          entries.forEach((entry) => {
+            if (entry.isIntersecting) {
+              runCounter(entry.target);
+              obs.unobserve(entry.target);
+            }
+          });
+        },
+        { threshold: 0.25 }
+      );
+      counters.forEach((el) => obs.observe(el));
+    } else {
+      counters.forEach(runCounter);
+    }
+  };
+
+  // Sistem Motion: Progress Bar, Spotlight Card Glow, Ripple, Scroll Reveal & Sliding Pill Tabs
+  const setupPageProgressBar = () => {
+    if (prefersReducedMotion) return;
+
+    document.addEventListener('click', (e) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const link = e.target.closest('a[href]');
+      if (!link) return;
+      const href = link.getAttribute('href') || '';
+      if (!href || href.startsWith('#') || link.target === '_blank' || link.hasAttribute('download')) return;
+      try {
+        const url = new URL(link.href, window.location.href);
+        if (url.origin === window.location.origin && url.href !== window.location.href) {
+          const bar = document.querySelector('#page-progress-bar');
+          if (bar) {
+            bar.classList.remove('is-done');
+            void bar.offsetWidth;
+            bar.classList.add('is-loading');
+          }
+        }
+      } catch {
+        // Abaikan URL tidak valid
+      }
     });
+
+    window.addEventListener('pageshow', () => {
+      pageProgress.done(true);
+      const bar = document.querySelector('#page-progress-bar');
+      if (bar) {
+        bar.classList.remove('is-loading', 'is-done');
+      }
+    });
+  };
+
+  const setupCardSpotlightGlow = () => {
+    if (prefersReducedMotion) return;
+    if (typeof window.matchMedia === 'function' && !window.matchMedia('(pointer: fine)').matches) return;
+
+    const cards = document.querySelectorAll('.bento-card');
+    cards.forEach((card) => {
+      let rafId = 0;
+      let latestX = 0;
+      let latestY = 0;
+
+      card.addEventListener('pointermove', (e) => {
+        const rect = card.getBoundingClientRect();
+        latestX = e.clientX - rect.left;
+        latestY = e.clientY - rect.top;
+        if (!rafId) {
+          rafId = requestAnimationFrame(() => {
+            card.style.setProperty('--mouse-x', `${latestX}px`);
+            card.style.setProperty('--mouse-y', `${latestY}px`);
+            card.classList.add('is-glowing');
+            rafId = 0;
+          });
+        }
+      });
+
+      card.addEventListener('pointerleave', () => {
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        card.classList.remove('is-glowing');
+      });
+    });
+  };
+
+  const setupButtonRipples = () => {
+    if (prefersReducedMotion) return;
+
+    document.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      const target = e.target.closest('.btn-pill, .chip-btn, .pill-tab, .sidebar-link');
+      if (!target || target.disabled || target.getAttribute('aria-disabled') === 'true') return;
+
+      const rect = target.getBoundingClientRect();
+      const size = Math.max(rect.width, rect.height);
+      if (!size) return;
+
+      const ripple = document.createElement('span');
+      ripple.className = 'motion-ripple';
+      ripple.style.width = `${size}px`;
+      ripple.style.height = `${size}px`;
+      ripple.style.left = `${e.clientX - rect.left}px`;
+      ripple.style.top = `${e.clientY - rect.top}px`;
+      target.appendChild(ripple);
+
+      ripple.addEventListener('animationend', () => ripple.remove(), { once: true });
+      setTimeout(() => ripple.remove(), 580);
+    });
+  };
+
+  const setupScrollReveals = () => {
+    if (prefersReducedMotion) return;
+
+    const targets = Array.from(document.querySelectorAll('.bento-card')).filter(
+      (el) => !el.closest('[hidden]') && !el.closest('dialog')
+    );
+    if (!targets.length) return;
+
+    if (!('IntersectionObserver' in window)) {
+      targets.forEach((el) => el.classList.add('is-visible'));
+      return;
+    }
+
+    const reveal = (el) => el.classList.add('is-visible');
+    const obs = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            reveal(entry.target);
+            obs.unobserve(entry.target);
+          }
+        });
+      },
+      { threshold: 0.08, rootMargin: '0px 0px -30px 0px' }
+    );
+
+    targets.forEach((el) => {
+      el.classList.add('reveal-on-scroll');
+      obs.observe(el);
+    });
+
+    // Safety fallback agar tidak ada kartu yang tetap tersembunyi
+    setTimeout(() => {
+      targets.forEach(reveal);
+    }, 900);
+  };
+
+  const setupSlidingPillTabs = () => {
+    document.querySelectorAll('.pill-tabs').forEach((container) => {
+      const indicator = document.createElement('span');
+      indicator.className = 'pill-tab-indicator';
+      indicator.setAttribute('aria-hidden', 'true');
+      container.prepend(indicator);
+      container.classList.add('has-sliding-indicator');
+
+      const syncIndicator = () => {
+        const active = container.querySelector('.pill-tab.is-active');
+        if (!active || !active.offsetWidth) {
+          indicator.classList.remove('is-ready');
+          return;
+        }
+        indicator.style.width = `${active.offsetWidth}px`;
+        indicator.style.height = `${active.offsetHeight}px`;
+        indicator.style.transform = `translate3d(${active.offsetLeft}px, ${active.offsetTop}px, 0)`;
+        indicator.classList.add('is-ready');
+      };
+
+      container.addEventListener('click', (e) => {
+        const tab = e.target.closest('.pill-tab');
+        if (!tab) return;
+        if (container.scrollWidth > container.clientWidth + 4 && typeof container.scrollTo === 'function') {
+          container.scrollTo({
+            left: Math.max(0, tab.offsetLeft - 16),
+            behavior: prefersReducedMotion ? 'auto' : 'smooth',
+          });
+        }
+      });
+
+      requestAnimationFrame(syncIndicator);
+      window.addEventListener('resize', () => requestAnimationFrame(syncIndicator));
+      if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(syncIndicator).catch(() => {});
+      }
+
+      if ('MutationObserver' in window) {
+        const mutObs = new MutationObserver(() => requestAnimationFrame(syncIndicator));
+        mutObs.observe(container, { attributes: true, subtree: true, attributeFilter: ['class'] });
+      }
+
+      if ('ResizeObserver' in window) {
+        const resObs = new ResizeObserver(() => requestAnimationFrame(syncIndicator));
+        resObs.observe(container);
+      }
+    });
+  };
+
+  const initMotionSystem = () => {
+    if (!prefersReducedMotion) {
+      root.classList.add('js-motion-ready');
+    }
+    setupPageProgressBar();
+    setupCardSpotlightGlow();
+    setupButtonRipples();
+    setupScrollReveals();
+    setupSlidingPillTabs();
   };
 
   // Sinkronisasi ARIA untuk validasi form setelah interaksi (:user-invalid + fallback)
@@ -315,6 +650,12 @@
       if (!el.checkValidity()) {
         el.classList.add('user-invalid-fallback');
         el.setAttribute('aria-invalid', 'true');
+        if (!prefersReducedMotion) {
+          el.classList.remove('is-shaking');
+          void el.offsetWidth;
+          el.classList.add('is-shaking');
+          setTimeout(() => el.classList.remove('is-shaking'), 400);
+        }
         if (!firstInvalid) firstInvalid = el;
       } else {
         el.classList.remove('user-invalid-fallback');
@@ -366,8 +707,8 @@
 
     return `<ol class="timeline-list">${timeline
       .map(
-        (item) => `
-      <li class="timeline-item">
+        (item, idx) => `
+      <li class="timeline-item" style="--item-idx:${idx};">
         <div class="timeline-top">
           ${renderStatusBadge(item.status)}
           <span class="timeline-time mono-text">${escapeHtml(item.waktu)}</span>
@@ -384,12 +725,13 @@
     const steps = ['Diterima Gudang', 'Dikemas', 'Dalam Perjalanan', 'Sedang Diantar', 'Terkirim'];
     let idx = steps.indexOf(currentStatus);
     if (idx === -1) idx = 3;
+    const ratio = steps.length > 1 ? (idx / (steps.length - 1)).toFixed(4) : '0';
 
-    return `<ol class="step-progress" aria-label="Progres Pengiriman">${steps
+    return `<ol class="step-progress is-animating" aria-label="Progres Pengiriman" style="--progress-ratio:${ratio};">${steps
       .map((label, i) => {
         const done = i <= idx;
         const curr = i === idx;
-        return `<li class="step-node${done ? ' is-done' : ''}${curr ? ' is-current' : ''}">
+        return `<li class="step-node${done ? ' is-done' : ''}${curr ? ' is-current' : ''}" style="--step-idx:${i};">
           <span class="step-dot" aria-hidden="true">${done ? '✓' : i + 1}</span>
           <span class="step-text">${escapeHtml(label)}</span>
         </li>`;
@@ -413,9 +755,7 @@
 
       if (!validateFormClientSide(form)) return;
 
-      const originalLabel = submitBtn.textContent;
-      submitBtn.disabled = true;
-      submitBtn.textContent = 'Memeriksa...';
+      setButtonLoading(submitBtn, true, 'Memeriksa...');
       feedbackSection.hidden = true;
       feedbackSection.innerHTML = '';
 
@@ -424,7 +764,8 @@
         const d = res.data;
 
         document.querySelector('#res-no-resi').textContent = '#' + d.no_resi;
-        document.querySelector('#res-status-badge').innerHTML = renderStatusBadge(d.status_terakhir);
+        const badgeWrap = document.querySelector('#res-status-badge');
+        badgeWrap.innerHTML = renderStatusBadge(d.status_terakhir);
         document.querySelector('#res-step-progress').innerHTML = renderStepProgressHtml(d.status_terakhir);
         document.querySelector('#res-nama-barang').textContent = `${d.nama_barang} (${d.berat} kg)`;
         document.querySelector('#res-penerima').textContent = d.penerima_samaran;
@@ -433,6 +774,18 @@
         document.querySelector('#res-timeline').innerHTML = renderTimelineHtml(d.timeline || []);
 
         resultSection.hidden = false;
+        if (!prefersReducedMotion) {
+          resultSection.classList.remove('is-entering');
+          void resultSection.offsetWidth;
+          resultSection.classList.add('is-entering');
+        }
+        resultSection.scrollIntoView({
+          behavior: prefersReducedMotion ? 'auto' : 'smooth',
+          block: 'nearest',
+        });
+        if (d.status_terakhir === 'Terkirim') {
+          spawnCelebrationSparks(badgeWrap);
+        }
       } catch (err) {
         resultSection.hidden = true;
         feedbackSection.hidden = false;
@@ -442,8 +795,7 @@
             <span>${escapeHtml(err.message)}</span>
           </div>`;
       } finally {
-        submitBtn.disabled = false;
-        submitBtn.textContent = originalLabel;
+        setButtonLoading(submitBtn, false);
       }
     };
 
@@ -504,6 +856,12 @@
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        animation: {
+          duration: prefersReducedMotion ? 0 : 850,
+          easing: 'easeOutQuart',
+          delay: (ctx) =>
+            prefersReducedMotion || ctx.type !== 'data' ? 0 : ctx.dataIndex * 65 + ctx.datasetIndex * 35,
+        },
         plugins: {
           legend: { labels: { color: tickColor } },
         },
@@ -560,6 +918,17 @@
               responsive: true,
               maintainAspectRatio: false,
               cutout: '62%',
+              animation: {
+                animateRotate: !prefersReducedMotion,
+                animateScale: !prefersReducedMotion,
+                duration: prefersReducedMotion ? 0 : 900,
+                easing: 'easeOutQuart',
+              },
+              elements: {
+                arc: {
+                  hoverOffset: prefersReducedMotion ? 0 : 8,
+                },
+              },
               plugins: {
                 legend: {
                   position: 'bottom',
@@ -593,6 +962,11 @@
             options: {
               responsive: true,
               maintainAspectRatio: false,
+              animation: {
+                duration: prefersReducedMotion ? 0 : 850,
+                easing: 'easeOutQuart',
+                delay: (c) => (prefersReducedMotion || c.type !== 'data' ? 0 : c.dataIndex * 60),
+              },
               plugins: { legend: { display: false } },
               scales: {
                 x: { ticks: { color: '#111214', font: { weight: '600' } }, grid: { display: false } },
@@ -974,9 +1348,7 @@
 
       const id = document.querySelector('#edit-shipment-id').value;
       const submitBtn = document.querySelector('#btn-save-edit');
-      const oldText = submitBtn.textContent;
-      submitBtn.disabled = true;
-      submitBtn.textContent = 'Menyimpan...';
+      setButtonLoading(submitBtn, true, 'Menyimpan...');
 
       try {
         const res = await requestJson(`/api/admin/shipments/${id}/update`, {
@@ -989,8 +1361,7 @@
       } catch (err) {
         showToast(err.message, 'error');
       } finally {
-        submitBtn.disabled = false;
-        submitBtn.textContent = oldText;
+        setButtonLoading(submitBtn, false);
       }
     });
 
@@ -1001,9 +1372,7 @@
 
       const id = document.querySelector('#assign-shipment-id').value;
       const submitBtn = document.querySelector('#btn-save-assign');
-      const oldText = submitBtn.textContent;
-      submitBtn.disabled = true;
-      submitBtn.textContent = 'Menugaskan...';
+      setButtonLoading(submitBtn, true, 'Menugaskan...');
 
       try {
         const res = await requestJson(`/api/admin/shipments/${id}/assign`, {
@@ -1016,8 +1385,7 @@
       } catch (err) {
         showToast(err.message, 'error');
       } finally {
-        submitBtn.disabled = false;
-        submitBtn.textContent = oldText;
+        setButtonLoading(submitBtn, false);
       }
     });
 
@@ -1040,9 +1408,8 @@
 
       const id = document.querySelector('#status-shipment-id').value;
       const submitBtn = document.querySelector('#btn-save-status');
-      const oldText = submitBtn.textContent;
-      submitBtn.disabled = true;
-      submitBtn.textContent = 'Menyimpan...';
+      const nextStatusVal = statusSelectModal?.value || '';
+      setButtonLoading(submitBtn, true, 'Menyimpan...');
 
       try {
         const res = await requestJson(`/api/admin/shipments/${id}/status`, {
@@ -1051,12 +1418,14 @@
         });
         document.querySelector('#modal-status').close('');
         showToast(res.message, 'success');
+        if (nextStatusVal === 'Terkirim') {
+          spawnCelebrationSparks(document.querySelector('#toast-region'));
+        }
         loadShipments(currentPage);
       } catch (err) {
         showToast(err.message, 'error');
       } finally {
-        submitBtn.disabled = false;
-        submitBtn.textContent = oldText;
+        setButtonLoading(submitBtn, false);
       }
     });
 
@@ -1092,6 +1461,41 @@
     const beratEl = document.querySelector('#berat');
     const resultBanner = document.querySelector('#create-shipment-result');
     const submitBtn = document.querySelector('#btn-submit-create');
+    const estTotalEl = document.querySelector('#est-total');
+    let lastEstimateTotal = 0;
+    let estimateRafId = 0;
+
+    const animateEstimateTotal = (targetVal) => {
+      const target = Number(targetVal || 0);
+      if (estimateRafId) cancelAnimationFrame(estimateRafId);
+      if (prefersReducedMotion) {
+        estTotalEl.textContent = formatRupiah(target);
+        lastEstimateTotal = target;
+        return;
+      }
+      const startVal = lastEstimateTotal;
+      const startTime = performance.now();
+      const duration = 360;
+
+      const tick = (now) => {
+        const progress = Math.min(1, (now - startTime) / duration);
+        const eased = 1 - Math.pow(1 - progress, 3);
+        const current = Math.round(startVal + (target - startVal) * eased);
+        estTotalEl.textContent = formatRupiah(current);
+        if (progress < 1) {
+          estimateRafId = requestAnimationFrame(tick);
+        } else {
+          estTotalEl.textContent = formatRupiah(target);
+          lastEstimateTotal = target;
+          estTotalEl.classList.remove('is-updated');
+          void estTotalEl.offsetWidth;
+          estTotalEl.classList.add('is-updated');
+          estimateRafId = 0;
+        }
+      };
+
+      estimateRafId = requestAnimationFrame(tick);
+    };
 
     const updateEstimate = async () => {
       const zoneId = zoneEl.value;
@@ -1099,9 +1503,11 @@
       const berat = Number(beratEl.value);
 
       if (!zoneId || !layanan || !berat || berat <= 0) {
+        if (estimateRafId) cancelAnimationFrame(estimateRafId);
+        lastEstimateTotal = 0;
         document.querySelector('#est-weight').textContent = '- kg';
         document.querySelector('#est-rate').textContent = 'Rp -';
-        document.querySelector('#est-total').textContent = 'Rp -';
+        estTotalEl.textContent = 'Rp -';
         document.querySelector('#est-eta').textContent = '-';
         return;
       }
@@ -1112,11 +1518,12 @@
         const d = res.data;
         document.querySelector('#est-weight').textContent = `${d.berat_dihitung} kg`;
         document.querySelector('#est-rate').textContent = formatRupiah(d.tarif_per_kg);
-        document.querySelector('#est-total').textContent = formatRupiah(d.ongkir);
+        animateEstimateTotal(d.ongkir);
         document.querySelector('#est-eta').textContent = `${d.estimasi_tiba} (${d.estimasi_hari} hari)`;
         document.querySelector('#est-note').textContent = 'Estimasi ongkir dihitung langsung dari tarif server.';
       } catch (err) {
-        document.querySelector('#est-total').textContent = 'Belum tersedia';
+        lastEstimateTotal = 0;
+        estTotalEl.textContent = 'Belum tersedia';
         document.querySelector('#est-note').textContent = err.message;
       }
     };
@@ -1129,9 +1536,7 @@
       e.preventDefault();
       if (!validateFormClientSide(form)) return;
 
-      const oldText = submitBtn.textContent;
-      submitBtn.disabled = true;
-      submitBtn.textContent = 'Menyimpan & Membuat Resi...';
+      setButtonLoading(submitBtn, true, 'Menyimpan & Membuat Resi...');
       resultBanner.hidden = true;
 
       try {
@@ -1152,14 +1557,14 @@
         beratEl.value = '1.0';
         updateEstimate();
         showToast(res.message, 'success');
+        spawnCelebrationSparks(submitBtn);
       } catch (err) {
         resultBanner.hidden = false;
         resultBanner.className = 'alert alert-error';
         resultBanner.innerHTML = `<span class="alert-icon" aria-hidden="true">!</span><span>${escapeHtml(err.message)}</span>`;
         showToast(err.message, 'error');
       } finally {
-        submitBtn.disabled = false;
-        submitBtn.textContent = oldText;
+        setButtonLoading(submitBtn, false);
       }
     });
   };
@@ -1527,9 +1932,8 @@
 
       const id = document.querySelector('#kurir-shipment-id').value;
       const submitBtn = document.querySelector('#btn-kurir-save-status');
-      const oldText = submitBtn.textContent;
-      submitBtn.disabled = true;
-      submitBtn.textContent = 'Mengirim Pembaruan...';
+      const nextStatusVal = nextSelect?.value || '';
+      setButtonLoading(submitBtn, true, 'Mengirim Pembaruan...');
 
       try {
         const res = await requestJson(`/api/kurir/shipments/${id}/status`, {
@@ -1538,12 +1942,14 @@
         });
         statusDialog.close('');
         showToast(res.message, 'success');
+        if (nextStatusVal === 'Terkirim') {
+          spawnCelebrationSparks(document.querySelector('#toast-region'));
+        }
         loadTasks(currentPage);
       } catch (err) {
         showToast(err.message, 'error');
       } finally {
-        submitBtn.disabled = false;
-        submitBtn.textContent = oldText;
+        setButtonLoading(submitBtn, false);
       }
     });
 
@@ -1635,14 +2041,815 @@
     loadHistory(1);
   };
 
+  // 10. Navbar Publik Mobile & Hero Interactive Widget Tabs
+  const initPublicNavbar = () => {
+    const toggleBtn = document.querySelector('#public-mobile-toggle');
+    const drawer = document.querySelector('#public-nav-drawer');
+    const navbar = document.querySelector('.public-navbar');
+    if (!toggleBtn || !drawer) return;
+
+    const closeNavDrawer = () => {
+      drawer.classList.remove('is-open');
+      toggleBtn.setAttribute('aria-expanded', 'false');
+      document.body.classList.remove('has-drawer-open');
+    };
+
+    toggleBtn.addEventListener('click', () => {
+      const open = drawer.classList.toggle('is-open');
+      toggleBtn.setAttribute('aria-expanded', String(open));
+      document.body.classList.toggle('has-drawer-open', open);
+    });
+
+    drawer.querySelectorAll('a').forEach((link) => {
+      link.addEventListener('click', closeNavDrawer);
+    });
+
+    document.addEventListener('click', (e) => {
+      if (drawer.classList.contains('is-open') && navbar && !navbar.contains(e.target)) {
+        closeNavDrawer();
+      }
+    });
+
+    window.addEventListener('resize', () => {
+      if (window.innerWidth > 960 && drawer.classList.contains('is-open')) {
+        closeNavDrawer();
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && drawer.classList.contains('is-open')) {
+        closeNavDrawer();
+      }
+    });
+  };
+
+  const initHeroWidgetTabs = () => {
+    const tabs = document.querySelectorAll('.js-hero-tab');
+    if (!tabs.length) return;
+
+    tabs.forEach((tab) => {
+      tab.addEventListener('click', () => {
+        const targetPanelId = tab.dataset.panel || '';
+        tabs.forEach((t) => {
+          const active = t === tab;
+          t.classList.toggle('is-active', active);
+          t.setAttribute('aria-selected', String(active));
+        });
+
+        document.querySelectorAll('.hero-widget-panel').forEach((panel) => {
+          panel.hidden = panel.id !== targetPanelId;
+        });
+      });
+    });
+  };
+
+  // 11. Cek Tarif Ongkir Publik (/ & /cek-ongkir)
+  const initPublicRateChecker = () => {
+    const form = document.querySelector('#public-rate-form');
+    if (!form) return;
+
+    const originEl = document.querySelector('#rate-origin-zone');
+    const destEl = document.querySelector('#rate-dest-zone');
+    const weightEl = document.querySelector('#rate-weight');
+    const submitBtn = document.querySelector('#rate-submit-btn');
+    const resultsSection = document.querySelector('#rate-results-section');
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!validateFormClientSide(form)) return;
+
+      setButtonLoading(submitBtn, true, 'Menghitung...');
+      try {
+        const params = new URLSearchParams({
+          origin_zone_id: originEl ? originEl.value : '',
+          destination_zone_id: destEl.value,
+          berat: String(weightEl.value),
+        });
+        const res = await requestJson(`/api/public/rates/check?${params.toString()}`);
+        const d = res.data;
+        const originName = d.origin_zone?.nama_zona || 'Semua Asal Lokal';
+        const destName = d.destination_zone?.nama_zona || '-';
+
+        const cardsHtml = (d.services || [])
+          .map((svc, idx) => {
+            const isFeatured = String(svc.layanan).toLowerCase().includes('ekspres');
+            return `
+              <article class="rate-option-card${isFeatured ? ' is-featured' : ''} stagger-item" style="--stagger:${idx};">
+                <div class="droppoint-card-head">
+                  <span class="pill-tag ${isFeatured ? 'pill-dark' : 'pill-subtle'}">${escapeHtml(svc.layanan)}</span>
+                  <span class="mono-text hint">${escapeHtml(svc.estimasi_hari)} hari</span>
+                </div>
+                <strong class="rate-option-price mono-text">${formatRupiah(svc.ongkir)}</strong>
+                <div class="hint">
+                  Tarif ${formatRupiah(svc.tarif_per_kg)}/kg × ${escapeHtml(svc.berat_dihitung)} kg (pembulatan)
+                </div>
+                <div class="hint">Estimasi Tiba: <strong class="mono-text">${escapeHtml(svc.estimasi_tiba)}</strong></div>
+              </article>`;
+          })
+          .join('');
+
+        resultsSection.innerHTML = `
+          <article class="bento-card bento-dark">
+            <div class="card-head">
+              <div>
+                <span class="pill-tag pill-lime">Hasil Estimasi Ongkir</span>
+                <h2 style="margin-top:0.5rem;">${escapeHtml(originName)} → ${escapeHtml(destName)}</h2>
+                <p class="card-sub">Berat input ${escapeHtml(d.berat_input)} kg (dihitung ${escapeHtml(d.berat_dihitung)} kg)</p>
+              </div>
+            </div>
+            <div class="rate-results-grid">${cardsHtml}</div>
+          </article>`;
+
+        resultsSection.hidden = false;
+        if (!prefersReducedMotion) {
+          resultsSection.classList.remove('is-entering');
+          void resultsSection.offsetWidth;
+          resultsSection.classList.add('is-entering');
+        }
+        resultsSection.scrollIntoView({
+          behavior: prefersReducedMotion ? 'auto' : 'smooth',
+          block: 'nearest',
+        });
+      } catch (err) {
+        resultsSection.hidden = false;
+        resultsSection.innerHTML = `
+          <div class="alert alert-error" role="alert">
+            <span class="alert-icon" aria-hidden="true">!</span>
+            <span>${escapeHtml(err.message)}</span>
+          </div>`;
+      } finally {
+        setButtonLoading(submitBtn, false);
+      }
+    });
+  };
+
+  // 12. Pencarian & Filter Agen Drop Point (/drop-point)
+  const initPublicDropPoints = () => {
+    const app = document.querySelector('#public-droppoints-app');
+    if (!app) return;
+
+    const filterForm = document.querySelector('#public-droppoint-filter');
+    const qInput = document.querySelector('#dp-q');
+    const zoneSelect = document.querySelector('#dp-zone');
+    const resetBtn = document.querySelector('#dp-reset-btn');
+    const grid = document.querySelector('#dp-grid');
+    const countInfo = document.querySelector('#dp-count-info');
+    const openSummary = document.querySelector('#dp-open-summary');
+    const statusPills = document.querySelectorAll('.js-dp-status-pill');
+
+    let currentStatus = 'all';
+    let timer = null;
+
+    const syncStatusPills = (val) => {
+      statusPills.forEach((pill) => {
+        const active = (pill.dataset.status || 'all') === val;
+        pill.classList.toggle('is-active', active);
+        pill.setAttribute('aria-pressed', String(active));
+      });
+    };
+
+    const loadDropPoints = async () => {
+      grid.innerHTML = Array.from({ length: 3 })
+        .map(() => '<article class="droppoint-card"><span class="skeleton-bar"></span><span class="skeleton-bar"></span><span class="skeleton-bar"></span></article>')
+        .join('');
+
+      try {
+        const params = new URLSearchParams({
+          q: qInput.value.trim(),
+          zone_id: zoneSelect.value,
+          status: currentStatus,
+        });
+        const res = await requestJson(`/api/public/drop-points?${params.toString()}`);
+        const { items, counts } = res.data;
+
+        countInfo.textContent = `Menampilkan ${items.length} agen (${counts.open} sedang buka, ${counts.closed} tutup)`;
+        if (openSummary) {
+          openSummary.textContent = `${counts.open} Buka`;
+        }
+
+        if (!items.length) {
+          grid.innerHTML = '<p class="hint">Tidak ada drop point yang sesuai dengan pencarian atau filter Anda.</p>';
+          return;
+        }
+
+        grid.innerHTML = items
+          .map(
+            (dp, idx) => `
+          <article class="droppoint-card stagger-item" style="--stagger:${idx};">
+            <div class="droppoint-card-head">
+              <span class="action-pill">${escapeHtml(dp.kode_agen)}</span>
+              <span class="status-badge ${dp.is_open ? 'open-badge' : 'closed-badge'}">
+                <span aria-hidden="true">${dp.is_open ? '●' : '○'}</span>
+                <span>${escapeHtml(dp.status_label)}</span>
+              </span>
+            </div>
+            <h3>${escapeHtml(dp.nama_agen)}</h3>
+            <p class="hint">${escapeHtml(dp.nama_zona)} · ${escapeHtml(dp.kota_kecamatan)}</p>
+            <p class="droppoint-addr">${escapeHtml(dp.alamat)}</p>
+            <div class="droppoint-meta">
+              <span><strong>Jam:</strong> ${escapeHtml(dp.jam_operasional)} (${escapeHtml(dp.hari_operasional)})</span>
+              <span><strong>Layanan:</strong> ${escapeHtml(dp.layanan_tersedia)}</span>
+              <span class="mono-text"><strong>Telp:</strong> ${escapeHtml(dp.telepon)}</span>
+            </div>
+          </article>`
+          )
+          .join('');
+      } catch (err) {
+        grid.innerHTML = `<div class="alert alert-error">${escapeHtml(err.message)}</div>`;
+      }
+    };
+
+    statusPills.forEach((pill) => {
+      pill.addEventListener('click', () => {
+        currentStatus = pill.dataset.status || 'all';
+        syncStatusPills(currentStatus);
+        loadDropPoints();
+      });
+    });
+
+    filterForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      loadDropPoints();
+    });
+    qInput.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(loadDropPoints, 260);
+    });
+    zoneSelect.addEventListener('change', loadDropPoints);
+    resetBtn.addEventListener('click', () => {
+      filterForm.reset();
+      currentStatus = 'all';
+      syncStatusPills('all');
+      loadDropPoints();
+    });
+  };
+
+  // 13. Generator Barcode SVG & Cetak Label Resi Seller
+  const generateBarcodeSvg = (code) => {
+    const clean = String(code || 'OE').toUpperCase();
+    let x = 4;
+    const bars = [];
+    for (let i = 0; i < clean.length; i++) {
+      const charCode = clean.charCodeAt(i);
+      for (let b = 0; b < 5; b++) {
+        const isThick = ((charCode >> b) & 1) === 1;
+        const w = isThick ? 3 : 1.5;
+        if (b % 2 === 0 || isThick) {
+          bars.push(`<rect x="${x}" y="0" width="${w}" height="48" fill="#111214" />`);
+        }
+        x += w + ((b % 2 === 1) ? 2.5 : 1.5);
+      }
+      x += 2;
+    }
+    return `<svg class="label-barcode-svg" viewBox="0 0 ${Math.max(120, Math.ceil(x + 4))} 48" preserveAspectRatio="none" role="img" aria-label="Barcode resi ${escapeHtml(clean)}">${bars.join('')}</svg>`;
+  };
+
+  const renderShippingLabelHtml = (s) => {
+    const isCod = Number(s.is_cod || 0) === 1;
+    const codBadge = isCod
+      ? `<span class="label-chip label-chip-cod">COD ${formatRupiah(s.cod_nominal)}</span>`
+      : '<span class="label-chip">NON-COD</span>';
+
+    return `
+      <div class="shipping-label-sheet">
+        <div class="label-header">
+          <div>
+            <div class="label-brand-title">ORDERS EXPRESS</div>
+            <div style="font-size:0.75rem;color:#475569;">Label Pengiriman Resmi</div>
+          </div>
+          <div class="label-badges">
+            <span class="label-chip">${escapeHtml(s.layanan)}</span>
+            ${codBadge}
+          </div>
+        </div>
+
+        <div class="label-barcode-box">
+          ${generateBarcodeSvg(s.no_resi)}
+          <div class="label-resi-big">${escapeHtml(s.no_resi)}</div>
+        </div>
+
+        <div class="label-parties-grid">
+          <div>
+            <span class="label-party-title">Pengirim (Seller)</span>
+            <strong>${escapeHtml(s.pengirim_nama)}</strong>
+          </div>
+          <div>
+            <span class="label-party-title">Penerima</span>
+            <strong>${escapeHtml(s.penerima_nama)}</strong>
+            <div class="mono-text" style="font-size:0.84rem;">${escapeHtml(s.penerima_telp)}</div>
+            <div style="font-size:0.82rem;margin-top:0.2rem;">${escapeHtml(s.alamat_tujuan)}</div>
+          </div>
+        </div>
+
+        <div class="label-meta-footer">
+          <div><span>Barang</span><strong>${escapeHtml(s.nama_barang)}</strong></div>
+          <div><span>Berat</span><strong class="mono-text">${escapeHtml(s.berat)} kg</strong></div>
+          <div><span>Zona Tujuan</span><strong>${escapeHtml(s.nama_zona)}</strong></div>
+          <div><span>Ongkir</span><strong class="mono-text">${formatRupiah(s.ongkir)}</strong></div>
+        </div>
+      </div>`;
+  };
+
+  const openSellerPrintModal = async (shipmentId) => {
+    const dialog = document.querySelector('#modal-print-label');
+    const preview = document.querySelector('#print-label-preview');
+    const printBtn = document.querySelector('#btn-trigger-print-label');
+    if (!dialog || !preview) return;
+
+    preview.innerHTML = '<div class="stack-form"><span class="skeleton-bar"></span><span class="skeleton-bar"></span></div>';
+    if (printBtn) printBtn.disabled = true;
+    dialog.showModal();
+
+    try {
+      const res = await requestJson(`/api/seller/shipments/${shipmentId}`);
+      const html = renderShippingLabelHtml(res.data);
+      preview.innerHTML = html;
+      const stage = document.querySelector('#print-label-stage');
+      if (stage) stage.innerHTML = html;
+      if (printBtn) printBtn.disabled = false;
+    } catch (err) {
+      preview.innerHTML = `<div class="alert alert-error">${escapeHtml(err.message)}</div>`;
+    }
+  };
+
+  const setupPrintLabelTrigger = () => {
+    const printBtn = document.querySelector('#btn-trigger-print-label');
+    if (!printBtn) return;
+
+    printBtn.addEventListener('click', () => {
+      const stage = document.querySelector('#print-label-stage');
+      const preview = document.querySelector('#print-label-preview');
+      if (stage && preview) {
+        stage.innerHTML = preview.innerHTML;
+      }
+      document.body.classList.add('is-printing-label');
+      const cleanup = () => document.body.classList.remove('is-printing-label');
+      window.addEventListener('afterprint', cleanup, { once: true });
+      window.print();
+      setTimeout(cleanup, 1200);
+    });
+  };
+
+  // 14. Dashboard Seller (/seller)
+  const initSellerDashboard = () => {
+    const app = document.querySelector('#seller-dashboard-app');
+    if (!app) return;
+
+    app.addEventListener('click', (e) => {
+      const detailBtn = e.target.closest('.js-seller-detail');
+      if (detailBtn) {
+        openDetailModal(`/api/seller/shipments/${detailBtn.dataset.id}`);
+        return;
+      }
+      const printBtn = e.target.closest('.js-seller-print');
+      if (printBtn) {
+        openSellerPrintModal(printBtn.dataset.id);
+      }
+    });
+  };
+
+  // 15. Buat Pengiriman Seller (/seller/shipments/create)
+  const initSellerCreateShipment = () => {
+    const form = document.querySelector('#seller-create-form');
+    if (!form) return;
+
+    const senderPick = document.querySelector('#pick-sender-address');
+    const recipientPick = document.querySelector('#pick-recipient-address');
+    const pengirimInput = document.querySelector('#seller-pengirim-nama');
+    const penerimaNamaInput = document.querySelector('#seller-penerima-nama');
+    const penerimaTelpInput = document.querySelector('#seller-penerima-telp');
+    const alamatInput = document.querySelector('#seller-alamat-tujuan');
+    const zoneEl = document.querySelector('#seller-zone-id');
+    const layananEl = document.querySelector('#seller-layanan');
+    const beratEl = document.querySelector('#seller-berat');
+    const codCheck = document.querySelector('#seller-is-cod');
+    const codFields = document.querySelector('#seller-cod-fields');
+    const codNominalEl = document.querySelector('#seller-cod-nominal');
+    const estTotalEl = document.querySelector('#seller-est-total');
+    const estCodEl = document.querySelector('#seller-est-cod');
+    const resultBanner = document.querySelector('#seller-create-result');
+    const submitBtn = document.querySelector('#btn-seller-create');
+
+    let lastTotal = 0;
+    let estRaf = 0;
+
+    const animateSellerTotal = (val) => {
+      const target = Number(val || 0);
+      if (estRaf) cancelAnimationFrame(estRaf);
+      if (prefersReducedMotion) {
+        estTotalEl.textContent = formatRupiah(target);
+        lastTotal = target;
+        return;
+      }
+      const startVal = lastTotal;
+      const startTime = performance.now();
+      const tick = (now) => {
+        const progress = Math.min(1, (now - startTime) / 360);
+        const eased = 1 - Math.pow(1 - progress, 3);
+        estTotalEl.textContent = formatRupiah(Math.round(startVal + (target - startVal) * eased));
+        if (progress < 1) {
+          estRaf = requestAnimationFrame(tick);
+        } else {
+          estTotalEl.textContent = formatRupiah(target);
+          lastTotal = target;
+          estTotalEl.classList.remove('is-updated');
+          void estTotalEl.offsetWidth;
+          estTotalEl.classList.add('is-updated');
+          estRaf = 0;
+        }
+      };
+      estRaf = requestAnimationFrame(tick);
+    };
+
+    const syncCodState = () => {
+      const active = Boolean(codCheck?.checked);
+      if (codFields) codFields.hidden = !active;
+      if (codNominalEl) codNominalEl.required = active;
+      if (estCodEl) {
+        const nominal = Number(codNominalEl?.value || 0);
+        estCodEl.textContent = active
+          ? nominal > 0
+            ? `COD (${formatRupiah(nominal)})`
+            : 'COD Aktif'
+          : 'Non-COD';
+      }
+    };
+
+    codCheck?.addEventListener('change', syncCodState);
+    codNominalEl?.addEventListener('input', syncCodState);
+    syncCodState();
+
+    senderPick?.addEventListener('change', () => {
+      const opt = senderPick.selectedOptions?.[0];
+      if (opt && opt.dataset.nama && pengirimInput) {
+        pengirimInput.value = opt.dataset.nama;
+      }
+    });
+
+    const applyRecipientOption = (opt) => {
+      if (!opt || !opt.value) return;
+      if (penerimaNamaInput && opt.dataset.nama) penerimaNamaInput.value = opt.dataset.nama;
+      if (penerimaTelpInput && opt.dataset.telp) penerimaTelpInput.value = opt.dataset.telp;
+      if (alamatInput && opt.dataset.alamat) alamatInput.value = opt.dataset.alamat;
+      if (zoneEl && opt.dataset.zone && opt.dataset.zone !== '0') {
+        zoneEl.value = opt.dataset.zone;
+        updateEstimate();
+      }
+    };
+
+    recipientPick?.addEventListener('change', () => {
+      applyRecipientOption(recipientPick.selectedOptions?.[0]);
+    });
+
+    const updateEstimate = async () => {
+      const zoneId = zoneEl.value;
+      const layanan = layananEl.value;
+      const berat = Number(beratEl.value);
+
+      if (!zoneId || !layanan || !berat || berat <= 0) {
+        if (estRaf) cancelAnimationFrame(estRaf);
+        lastTotal = 0;
+        document.querySelector('#seller-est-weight').textContent = '- kg';
+        document.querySelector('#seller-est-rate').textContent = 'Rp -';
+        estTotalEl.textContent = 'Rp -';
+        document.querySelector('#seller-est-eta').textContent = '-';
+        return;
+      }
+
+      try {
+        const params = new URLSearchParams({ zone_id: zoneId, layanan, berat: String(berat) });
+        const res = await requestJson(`/api/seller/rates/estimate?${params.toString()}`);
+        const d = res.data;
+        document.querySelector('#seller-est-weight').textContent = `${d.berat_dihitung} kg`;
+        document.querySelector('#seller-est-rate').textContent = formatRupiah(d.tarif_per_kg);
+        animateSellerTotal(d.ongkir);
+        document.querySelector('#seller-est-eta').textContent = `${d.estimasi_tiba} (${d.estimasi_hari} hari)`;
+        document.querySelector('#seller-est-note').textContent = 'Estimasi ongkir dihitung otomatis dari tarif server.';
+      } catch (err) {
+        lastTotal = 0;
+        estTotalEl.textContent = 'Belum tersedia';
+        document.querySelector('#seller-est-note').textContent = err.message;
+      }
+    };
+
+    if (recipientPick && Number(recipientPick.dataset.preselect || 0) > 0) {
+      applyRecipientOption(recipientPick.selectedOptions?.[0]);
+    }
+
+    zoneEl.addEventListener('change', updateEstimate);
+    layananEl.addEventListener('change', updateEstimate);
+    beratEl.addEventListener('input', updateEstimate);
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!validateFormClientSide(form)) return;
+
+      setButtonLoading(submitBtn, true, 'Menerbitkan Resi...');
+      resultBanner.hidden = true;
+
+      try {
+        const res = await requestJson('/api/seller/shipments', {
+          method: 'POST',
+          body: new FormData(form),
+        });
+        const created = res.data;
+        const codText = Number(created.is_cod || 0) === 1 ? ` · COD ${formatRupiah(created.cod_nominal)}` : '';
+        resultBanner.hidden = false;
+        resultBanner.className = 'alert alert-success';
+        resultBanner.innerHTML = `
+          <span class="alert-icon" aria-hidden="true">✓</span>
+          <div style="flex:1;">
+            <strong>Resi Seller Terbit: <span class="mono-text">${escapeHtml(created.no_resi)}</span></strong>
+            <div>Ongkir: ${formatRupiah(created.ongkir)}${escapeHtml(codText)} · Estimasi Tiba: ${escapeHtml(created.estimasi_tiba)}</div>
+          </div>
+          <button type="button" class="btn-pill btn-dark btn-sm js-created-print" data-id="${created.id}">Cetak Label Resi</button>`;
+
+        resultBanner.querySelector('.js-created-print')?.addEventListener('click', () => {
+          openSellerPrintModal(created.id);
+        });
+
+        form.reset();
+        beratEl.value = '1.0';
+        syncCodState();
+        updateEstimate();
+        showToast(res.message, 'success');
+        spawnCelebrationSparks(submitBtn);
+      } catch (err) {
+        resultBanner.hidden = false;
+        resultBanner.className = 'alert alert-error';
+        resultBanner.innerHTML = `<span class="alert-icon" aria-hidden="true">!</span><span>${escapeHtml(err.message)}</span>`;
+        showToast(err.message, 'error');
+      } finally {
+        setButtonLoading(submitBtn, false);
+      }
+    });
+  };
+
+  // 16. Riwayat & Cetak Label Resi Seller (/seller/shipments)
+  const initSellerShipments = () => {
+    const app = document.querySelector('#seller-shipments-app');
+    if (!app) return;
+
+    const filterForm = document.querySelector('#seller-shipments-filter');
+    const qInput = document.querySelector('#seller-filter-q');
+    const statusSelect = document.querySelector('#seller-filter-status');
+    const codSelect = document.querySelector('#seller-filter-cod');
+    const resetBtn = document.querySelector('#seller-filter-reset');
+    const tbody = document.querySelector('#seller-shipments-tbody');
+    const countInfo = document.querySelector('#seller-shipments-count');
+    const pagination = document.querySelector('#seller-shipments-pagination');
+    const statusPills = document.querySelectorAll('.js-seller-status-pill');
+
+    let currentPage = 1;
+    let timer = null;
+
+    const syncPills = (val) => {
+      statusPills.forEach((pill) => {
+        const active = (pill.dataset.status || '') === val;
+        pill.classList.toggle('is-active', active);
+        pill.setAttribute('aria-pressed', String(active));
+      });
+    };
+
+    const loadShipments = async (page = 1) => {
+      currentPage = page;
+      renderSkeletonRows(tbody, 6, 4);
+
+      const params = new URLSearchParams({
+        q: qInput.value.trim(),
+        status: statusSelect.value,
+        cod: codSelect.value,
+        page: String(currentPage),
+        per_page: '8',
+      });
+
+      try {
+        const res = await requestJson(`/api/seller/shipments?${params.toString()}`);
+        const { items, total, total_pages: totalPages } = res.data;
+        countInfo.textContent = `Total ${total} paket ditemukan`;
+
+        if (!items.length) {
+          tbody.innerHTML = '<tr><td colspan="6" class="empty-cell">Belum ada paket yang sesuai filter.</td></tr>';
+          renderPagination(pagination, 1, 1, loadShipments);
+          return;
+        }
+
+        tbody.innerHTML = items
+          .map((item, idx) => {
+            const payBadge =
+              Number(item.is_cod || 0) === 1
+                ? `<span class="cod-badge">COD ${formatRupiah(item.cod_nominal)}</span>`
+                : '<span class="action-pill">Non-COD</span>';
+
+            return `
+              <tr class="stagger-item" style="--stagger:${idx};">
+                <th scope="row" class="mono-text">${escapeHtml(item.no_resi)}</th>
+                <td>
+                  <strong>${escapeHtml(item.nama_barang)}</strong>
+                  <div class="hint">Penerima: ${escapeHtml(item.penerima_nama)} · ${escapeHtml(item.berat)} kg</div>
+                </td>
+                <td>
+                  <div>${escapeHtml(item.nama_zona)}</div>
+                  <div class="mono-text hint">${escapeHtml(item.layanan)} · ${formatRupiah(item.ongkir)}</div>
+                </td>
+                <td>${payBadge}</td>
+                <td>${renderStatusBadge(item.status_terakhir)}</td>
+                <td>
+                  <div class="table-actions">
+                    <button type="button" class="btn-pill btn-surface btn-sm js-seller-detail" data-id="${item.id}">Detail</button>
+                    <button type="button" class="btn-pill btn-neon-lime btn-sm js-seller-print" data-id="${item.id}">Cetak Resi</button>
+                  </div>
+                </td>
+              </tr>`;
+          })
+          .join('');
+
+        renderPagination(pagination, currentPage, totalPages, loadShipments);
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">${escapeHtml(err.message)}</td></tr>`;
+      }
+    };
+
+    statusPills.forEach((pill) => {
+      pill.addEventListener('click', () => {
+        const val = pill.dataset.status || '';
+        statusSelect.value = val;
+        syncPills(val);
+        loadShipments(1);
+      });
+    });
+
+    filterForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      loadShipments(1);
+    });
+    qInput.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => loadShipments(1), 260);
+    });
+    statusSelect.addEventListener('change', () => {
+      syncPills(statusSelect.value);
+      loadShipments(1);
+    });
+    codSelect.addEventListener('change', () => loadShipments(1));
+    resetBtn.addEventListener('click', () => {
+      filterForm.reset();
+      syncPills('');
+      loadShipments(1);
+    });
+
+    tbody.addEventListener('click', (e) => {
+      const detailBtn = e.target.closest('.js-seller-detail');
+      if (detailBtn) {
+        openDetailModal(`/api/seller/shipments/${detailBtn.dataset.id}`);
+        return;
+      }
+      const printBtn = e.target.closest('.js-seller-print');
+      if (printBtn) {
+        openSellerPrintModal(printBtn.dataset.id);
+      }
+    });
+
+    loadShipments(1);
+  };
+
+  // 17. Buku Alamat Seller (/seller/addresses)
+  const initSellerAddresses = () => {
+    const app = document.querySelector('#seller-addresses-app');
+    if (!app) return;
+
+    const form = document.querySelector('#seller-address-form');
+    const submitBtn = document.querySelector('#btn-save-address');
+    const listEl = document.querySelector('#seller-address-list');
+    const countEl = document.querySelector('#seller-addresses-count');
+    const typePills = document.querySelectorAll('.js-address-type-pill');
+    const deleteDialog = document.querySelector('#modal-delete-address');
+    const deleteText = document.querySelector('#delete-address-confirm-text');
+
+    let currentType = '';
+
+    const loadAddresses = async () => {
+      try {
+        const params = new URLSearchParams();
+        if (currentType) params.set('tipe', currentType);
+        const res = await requestJson(`/api/seller/addresses?${params.toString()}`);
+        const items = res.data.items || [];
+        countEl.textContent = `${items.length} alamat tersimpan`;
+
+        if (!items.length) {
+          listEl.innerHTML = '<p class="hint">Belum ada alamat tersimpan untuk kategori ini.</p>';
+          return;
+        }
+
+        listEl.innerHTML = items
+          .map((addr, idx) => {
+            const defaultBadge = Number(addr.is_default || 0) === 1 ? '<span class="pill-tag pill-lime">Utama</span>' : '';
+            const sendLink =
+              addr.tipe === 'penerima'
+                ? `<a href="${escapeHtml(apiUrl('/seller/shipments/create?address_id=' + addr.id))}" class="btn-pill btn-surface btn-sm">Kirim ke Alamat Ini</a>`
+                : '';
+
+            return `
+              <article class="address-card stagger-item" style="--stagger:${idx};">
+                <div class="address-card-head">
+                  <div style="display:flex;gap:0.4rem;flex-wrap:wrap;align-items:center;">
+                    <span class="action-pill">${addr.tipe === 'pengirim' ? 'Pengirim' : 'Penerima'}</span>
+                    ${defaultBadge}
+                  </div>
+                  <button type="button" class="btn-pill btn-danger btn-sm js-delete-address" data-id="${addr.id}" data-label="${escapeHtml(addr.label)}">Hapus</button>
+                </div>
+                <h3>${escapeHtml(addr.label)}</h3>
+                <p class="address-contact"><strong>${escapeHtml(addr.nama_kontak)}</strong> · <span class="mono-text">${escapeHtml(addr.telepon)}</span></p>
+                <p class="hint">${escapeHtml(addr.alamat)}</p>
+                <div class="address-card-foot">
+                  <span class="hint">${escapeHtml(addr.nama_zona || 'Zona belum diatur')}</span>
+                  ${sendLink}
+                </div>
+              </article>`;
+          })
+          .join('');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    };
+
+    typePills.forEach((pill) => {
+      pill.addEventListener('click', () => {
+        currentType = pill.dataset.tipe || '';
+        typePills.forEach((p) => {
+          const active = (p.dataset.tipe || '') === currentType;
+          p.classList.toggle('is-active', active);
+          p.setAttribute('aria-pressed', String(active));
+        });
+        loadAddresses();
+      });
+    });
+
+    form?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!validateFormClientSide(form)) return;
+
+      setButtonLoading(submitBtn, true, 'Menyimpan...');
+      try {
+        const res = await requestJson('/api/seller/addresses', {
+          method: 'POST',
+          body: new FormData(form),
+        });
+        form.reset();
+        showToast(res.message, 'success');
+        spawnCelebrationSparks(submitBtn);
+        loadAddresses();
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        setButtonLoading(submitBtn, false);
+      }
+    });
+
+    listEl?.addEventListener('click', (e) => {
+      const btn = e.target.closest('.js-delete-address');
+      if (!btn || !deleteDialog) return;
+      deleteDialog.dataset.targetId = btn.dataset.id || '';
+      if (deleteText) {
+        deleteText.textContent = `Hapus alamat "${btn.dataset.label || ''}" dari Buku Alamat?`;
+      }
+      deleteDialog.returnValue = '';
+      deleteDialog.showModal();
+    });
+
+    deleteDialog?.addEventListener('close', async () => {
+      const action = deleteDialog.returnValue;
+      const targetId = deleteDialog.dataset.targetId;
+      deleteDialog.returnValue = '';
+      deleteDialog.dataset.targetId = '';
+      if (action !== 'confirm' || !targetId) return;
+
+      try {
+        const res = await requestJson(`/api/seller/addresses/${targetId}/delete`, {
+          method: 'POST',
+        });
+        showToast(res.message, 'success');
+        loadAddresses();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+  };
+
   document.addEventListener('DOMContentLoaded', () => {
+    initMotionSystem();
     setupThemeToggle();
     setupSidebar();
     setupDialogs();
     setupAccessibleValidation();
     animateCounters();
+    setupPrintLabelTrigger();
 
+    initPublicNavbar();
+    initHeroWidgetTabs();
     initPublicTracking();
+    initPublicRateChecker();
+    initPublicDropPoints();
     initLoginForm();
     initAdminDashboard();
     initAdminCouriers();
@@ -1652,5 +2859,9 @@
     initAdminLogs();
     initKurirDashboard();
     initKurirHistory();
+    initSellerDashboard();
+    initSellerCreateShipment();
+    initSellerShipments();
+    initSellerAddresses();
   });
 })();

@@ -119,6 +119,21 @@ class Auth
         return self::role() === 'kurir';
     }
 
+    public static function isSeller(): bool
+    {
+        return self::role() === 'seller';
+    }
+
+    public static function homePathForRole(?string $role): string
+    {
+        return match ($role) {
+            'admin' => '/admin',
+            'kurir' => '/kurir',
+            'seller' => '/seller',
+            default => '/',
+        };
+    }
+
     /**
      * Memastikan pengguna login dan memiliki peran yang diminta (RBAC).
      */
