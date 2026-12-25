@@ -1396,7 +1396,7 @@
           <div class="bento-card bento-dark">
             <h3>Bukti Terima Pengantaran</h3>
             <p>Diterima oleh: <strong>${escapeHtml(s.proof.nama_penerima)}</strong> pada <span class="mono-text">${escapeHtml(s.proof.waktu)}</span></p>
-            <img class="proof-image" src="${escapeHtml(apiUrl('/uploads/proofs/' + s.proof.foto))}" alt="Foto bukti serah terima paket ${escapeHtml(s.no_resi)}">
+            <img class="proof-image" src="${escapeHtml(apiUrl('/files/proofs/' + encodeURIComponent(s.proof.foto)))}" alt="Foto bukti serah terima paket ${escapeHtml(s.no_resi)}">
           </div>`
         : '';
 

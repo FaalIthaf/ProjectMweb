@@ -5,10 +5,17 @@ declare(strict_types=1);
 namespace App\Core;
 
 /**
- * Manajemen autentikasi dan session aman (httponly cookie + session_regenerate_id).
+ * Manajemen autentikasi ganda: PHP Session aman (httponly cookie + regenerate_id)
+ * dan API Bearer Token revocable via TokenManager.
  */
 class Auth
 {
+    private static bool $bearerChecked = false;
+    /** @var array{id:int,nama:string,email:string,role:string}|null */
+    private static ?array $bearerUser = null;
+    /** @var array{token_id:int,token_name:string,expires_at:string}|null */
+    private static ?array $bearerMeta = null;
+    private static ?string $activeAuthMethod = null;
     public static function startSession(): void
     {
         if (session_status() === PHP_SESSION_ACTIVE) {
@@ -77,24 +84,101 @@ class Auth
         }
 
         session_destroy();
+        self::resetRequestCache();
     }
 
-    public static function check(): bool
+    /**
+     * Mereset cache resolusi Bearer token per permintaan.
+     */
+    public static function resetRequestCache(): void
     {
-        self::startSession();
-        return isset($_SESSION['user']['id'], $_SESSION['user']['role']);
+        self::$bearerChecked = false;
+        self::$bearerUser = null;
+        self::$bearerMeta = null;
+        self::$activeAuthMethod = null;
     }
 
     /**
      * @return array{id:int,nama:string,email:string,role:string}|null
      */
-    public static function user(): ?array
+    private static function resolveBearerUser(): ?array
     {
-        if (!self::check()) {
+        if (self::$bearerChecked) {
+            return self::$bearerUser;
+        }
+
+        self::$bearerChecked = true;
+        $token = TokenManager::extractBearerToken();
+        if ($token === null) {
+            self::$bearerUser = null;
+            self::$bearerMeta = null;
             return null;
         }
 
-        return $_SESSION['user'];
+        $auth = TokenManager::authenticate($token);
+        if ($auth === null) {
+            self::$bearerUser = null;
+            self::$bearerMeta = null;
+            return null;
+        }
+
+        self::$bearerUser = $auth['user'];
+        self::$bearerMeta = [
+            'token_id' => $auth['token_id'],
+            'token_name' => $auth['token_name'],
+            'expires_at' => $auth['expires_at'],
+        ];
+
+        return self::$bearerUser;
+    }
+
+    public static function check(): bool
+    {
+        return self::user() !== null;
+    }
+
+    /**
+     * Mengembalikan pengguna terautentikasi dari Bearer token (jika header dikirim)
+     * atau dari PHP Session. Token Bearer invalid tidak jatuh kembali ke session.
+     *
+     * @return array{id:int,nama:string,email:string,role:string}|null
+     */
+    public static function user(): ?array
+    {
+        if (TokenManager::extractBearerToken() !== null) {
+            $bearerUser = self::resolveBearerUser();
+            self::$activeAuthMethod = $bearerUser !== null ? 'bearer' : null;
+            return $bearerUser;
+        }
+
+        self::startSession();
+        if (isset($_SESSION['user']['id'], $_SESSION['user']['role'])) {
+            self::$activeAuthMethod = 'session';
+            return $_SESSION['user'];
+        }
+
+        self::$activeAuthMethod = null;
+        return null;
+    }
+
+    /**
+     * Mengembalikan metode autentikasi aktif: 'bearer', 'session', atau null.
+     */
+    public static function authMethod(): ?string
+    {
+        self::user();
+        return self::$activeAuthMethod;
+    }
+
+    /**
+     * Mengembalikan metadata token saat autentikasi menggunakan Bearer token.
+     *
+     * @return array{token_id:int,token_name:string,expires_at:string}|null
+     */
+    public static function bearerMeta(): ?array
+    {
+        self::user();
+        return self::$activeAuthMethod === 'bearer' ? self::$bearerMeta : null;
     }
 
     public static function id(): ?int
@@ -134,20 +218,47 @@ class Auth
         };
     }
 
-    /**
-     * Memastikan pengguna login dan memiliki peran yang diminta (RBAC).
-     */
-    public static function requireRole(string $role, bool $isApi = false): void
+    public static function hasRole(string $role): bool
     {
-        if (!self::check()) {
-            if ($isApi) {
-                Router::json(['ok' => false, 'message' => 'Autentikasi diperlukan. Silakan login terlebih dahulu.'], 401);
-            }
-            Router::setFlash('error', 'Silakan login terlebih dahulu untuk mengakses halaman tersebut.');
-            Router::redirect('/login');
+        return self::role() === $role;
+    }
+
+    /**
+     * @param array<int, string> $roles
+     */
+    public static function hasAnyRole(array $roles): bool
+    {
+        $currentRole = self::role();
+        return $currentRole !== null && in_array($currentRole, $roles, true);
+    }
+
+    /**
+     * Memastikan pengguna sudah terautentikasi (Session atau Bearer token).
+     */
+    public static function requireAuth(bool $isApi = false): void
+    {
+        if (self::check()) {
+            return;
         }
 
-        if (self::role() !== $role) {
+        if ($isApi) {
+            Router::json(['ok' => false, 'message' => 'Autentikasi diperlukan. Silakan login atau sertakan Bearer token yang valid.'], 401);
+        }
+
+        Router::setFlash('error', 'Silakan login terlebih dahulu untuk mengakses halaman tersebut.');
+        Router::redirect('/login');
+    }
+
+    /**
+     * Memastikan pengguna login dan memiliki salah satu peran yang diizinkan (RBAC).
+     *
+     * @param array<int, string> $roles
+     */
+    public static function requireAnyRole(array $roles, bool $isApi = false): void
+    {
+        self::requireAuth($isApi);
+
+        if (!self::hasAnyRole($roles)) {
             if ($isApi) {
                 Router::json(['ok' => false, 'message' => 'Akses ditolak. Peran Anda tidak memiliki izin untuk aksi ini.'], 403);
             }
@@ -157,5 +268,13 @@ class Auth
             ]);
             exit;
         }
+    }
+
+    /**
+     * Memastikan pengguna login dan memiliki peran yang diminta (RBAC).
+     */
+    public static function requireRole(string $role, bool $isApi = false): void
+    {
+        self::requireAnyRole([$role], $isApi);
     }
 }

@@ -4,34 +4,74 @@ declare(strict_types=1);
 
 namespace App\Core;
 
+use App\Middleware\MiddlewareInterface;
 use App\Models\Shipment;
 use RuntimeException;
 use Throwable;
 
 /**
- * Router HTTP sederhana dengan dukungan parameter dinamis {id}, base URL Laragon,
- * rendering View, response JSON, dan flash message.
+ * Router HTTP dengan dukungan parameter dinamis {id}, grouping rute,
+ * pipeline middleware, base URL Laragon, rendering View, response JSON, dan flash message.
  */
 class Router
 {
-    /** @var array<int, array{method:string,pattern:string,handler:array{0:class-string,1:string}}> */
+    /** @var array<int, array{method:string,pattern:string,handler:array{0:class-string,1:string},middlewares:array<int,MiddlewareInterface>}> */
     private array $routes = [];
+
+    private string $groupPrefix = '';
+
+    /** @var array<int, MiddlewareInterface> */
+    private array $groupMiddlewares = [];
 
     private static ?string $cachedBaseUrl = null;
 
-    public function get(string $path, array $handler): void
+    /**
+     * @param array<int, MiddlewareInterface> $middlewares
+     */
+    public function get(string $path, array $handler, array $middlewares = []): void
     {
-        $this->addRoute('GET', $path, $handler);
+        $this->addRoute('GET', $path, $handler, $middlewares);
     }
 
-    public function post(string $path, array $handler): void
+    /**
+     * @param array<int, MiddlewareInterface> $middlewares
+     */
+    public function post(string $path, array $handler, array $middlewares = []): void
     {
-        $this->addRoute('POST', $path, $handler);
+        $this->addRoute('POST', $path, $handler, $middlewares);
     }
 
-    private function addRoute(string $method, string $path, array $handler): void
+    /**
+     * Mengelompokkan rute dengan prefix URL dan middleware bersama (mendukung nested group).
+     *
+     * @param array<int, MiddlewareInterface> $middlewares
+     */
+    public function group(string $prefix, array $middlewares, callable $callback): void
     {
-        $normalized = '/' . trim($path, '/');
+        $previousPrefix = $this->groupPrefix;
+        $previousMiddlewares = $this->groupMiddlewares;
+
+        $cleanPrefix = trim($prefix, '/');
+        if ($cleanPrefix !== '') {
+            $this->groupPrefix = rtrim($previousPrefix, '/') . '/' . $cleanPrefix;
+        }
+        $this->groupMiddlewares = array_merge($previousMiddlewares, $middlewares);
+
+        try {
+            $callback($this);
+        } finally {
+            $this->groupPrefix = $previousPrefix;
+            $this->groupMiddlewares = $previousMiddlewares;
+        }
+    }
+
+    /**
+     * @param array<int, MiddlewareInterface> $middlewares
+     */
+    private function addRoute(string $method, string $path, array $handler, array $middlewares = []): void
+    {
+        $combined = $this->groupPrefix . '/' . ltrim($path, '/');
+        $normalized = '/' . trim($combined, '/');
         if ($normalized === '//') {
             $normalized = '/';
         }
@@ -43,6 +83,7 @@ class Router
             'method' => $method,
             'pattern' => $pattern,
             'handler' => $handler,
+            'middlewares' => array_merge($this->groupMiddlewares, $middlewares),
         ];
     }
 
@@ -85,14 +126,25 @@ class Router
                 }
 
                 [$controllerClass, $action] = $route['handler'];
-                $controller = new $controllerClass();
-                $controller->$action(...$params);
+                $pipeline = static function () use ($controllerClass, $action, $params): void {
+                    $controller = new $controllerClass();
+                    $controller->$action(...$params);
+                };
+
+                foreach (array_reverse($route['middlewares']) as $middleware) {
+                    $next = $pipeline;
+                    $pipeline = static function () use ($middleware, $next): void {
+                        $middleware->handle($next);
+                    };
+                }
+
+                $pipeline();
                 return;
             }
         }
 
-        if (str_starts_with($normalizedPath, '/api/')) {
-            self::json(['ok' => false, 'message' => 'Endpoint API tidak ditemukan.'], 404);
+        if (str_starts_with($normalizedPath, '/api/') || str_starts_with($normalizedPath, '/files/')) {
+            self::json(['ok' => false, 'message' => 'Endpoint tidak ditemukan.'], 404);
         }
 
         http_response_code(404);

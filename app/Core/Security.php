@@ -189,72 +189,14 @@ class Security
     }
 
     /**
-     * Memvalidasi dan menyimpan foto bukti terima (hanya JPG/PNG <= 2MB, nama file acak).
+     * Memvalidasi dan menyimpan foto bukti terima (hanya JPG/PNG <= 2MB, magic bytes, nama file acak).
+     * Didelegasikan ke FileStorage agar seluruh aturan validasi & storage terpusat.
      *
      * @param array<string, mixed> $file
-     * @return array{ok:bool, filename?:string, error?:string}
+     * @return array{ok:bool, filename?:string, mime?:string, size?:int, error?:string}
      */
-    public static function validateAndStoreProofImage(array $file, string $uploadDir): array
+    public static function validateAndStoreProofImage(array $file, ?string $uploadDir = null): array
     {
-        if (!isset($file['error']) || is_array($file['error'])) {
-            return ['ok' => false, 'error' => 'Format unggahan foto bukti terima tidak valid.'];
-        }
-
-        switch ((int) $file['error']) {
-            case UPLOAD_ERR_OK:
-                break;
-            case UPLOAD_ERR_NO_FILE:
-                return ['ok' => false, 'error' => 'Foto bukti terima wajib diunggah untuk status Terkirim.'];
-            case UPLOAD_ERR_INI_SIZE:
-            case UPLOAD_ERR_FORM_SIZE:
-                return ['ok' => false, 'error' => 'Ukuran foto bukti terima melebihi batas maksimal 2 MB.'];
-            default:
-                return ['ok' => false, 'error' => 'Gagal mengunggah foto bukti terima. Silakan coba lagi.'];
-        }
-
-        $tmpPath = (string) ($file['tmp_name'] ?? '');
-        if ($tmpPath === '' || !is_uploaded_file($tmpPath)) {
-            return ['ok' => false, 'error' => 'Berkas unggahan tidak valid.'];
-        }
-
-        $size = (int) ($file['size'] ?? 0);
-        if ($size <= 0 || $size > self::MAX_PROOF_BYTES) {
-            return ['ok' => false, 'error' => 'Ukuran foto bukti terima harus antara 1 byte hingga 2 MB.'];
-        }
-
-        $originalName = (string) ($file['name'] ?? '');
-        $ext = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
-        if (!in_array($ext, ['jpg', 'jpeg', 'png'], true)) {
-            return ['ok' => false, 'error' => 'Ekstensi foto hanya boleh JPG, JPEG, atau PNG.'];
-        }
-
-        $finfo = new \finfo(FILEINFO_MIME_TYPE);
-        $mime = (string) $finfo->file($tmpPath);
-        $allowedMimes = [
-            'image/jpeg' => 'jpg',
-            'image/png' => 'png',
-        ];
-        if (!array_key_exists($mime, $allowedMimes)) {
-            return ['ok' => false, 'error' => 'Tipe MIME file harus JPG atau PNG yang sah.'];
-        }
-
-        $imageInfo = @getimagesize($tmpPath);
-        if ($imageInfo === false) {
-            return ['ok' => false, 'error' => 'File yang diunggah bukan gambar yang valid.'];
-        }
-
-        if (!is_dir($uploadDir) && !mkdir($uploadDir, 0755, true) && !is_dir($uploadDir)) {
-            return ['ok' => false, 'error' => 'Direktori penyimpanan bukti terima tidak dapat dibuat.'];
-        }
-
-        $safeExt = $allowedMimes[$mime];
-        $randomFilename = sprintf('proof-%s-%s.%s', date('Ymd'), bin2hex(random_bytes(16)), $safeExt);
-        $destination = rtrim($uploadDir, '/\\') . DIRECTORY_SEPARATOR . $randomFilename;
-
-        if (!move_uploaded_file($tmpPath, $destination)) {
-            return ['ok' => false, 'error' => 'Gagal menyimpan foto bukti terima ke server.'];
-        }
-
-        return ['ok' => true, 'filename' => $randomFilename];
+        return FileStorage::validateAndStoreProofImage($file, $uploadDir ?? FileStorage::proofsDir());
     }
 }

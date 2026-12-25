@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace App\Controllers;
 
+use App\Core\AccessControl;
 use App\Core\Auth;
+use App\Core\FileStorage;
 use App\Core\Router;
 use App\Core\Security;
+use App\Core\TokenManager;
 use App\Models\ActivityLog;
 use App\Models\AddressBook;
 use App\Models\DeliveryProof;
@@ -22,22 +25,161 @@ use Throwable;
 class ApiController
 {
     /**
-     * Endpoint publik pelacakan resi (rate-limited, menyamarkan data pribadi penerima).
+     * Login API untuk menerbitkan Bearer token (stateless, revocable, hash SHA-256).
+     */
+    public function apiLogin(): void
+    {
+        $payload = $this->readRequestData();
+        $email = trim(strtolower((string) ($payload['email'] ?? '')));
+        $password = (string) ($payload['password'] ?? '');
+        $deviceName = trim((string) ($payload['device_name'] ?? $payload['token_name'] ?? 'api-client'));
+        $ttlHours = (int) ($payload['ttl_hours'] ?? 24);
+        $ttlSeconds = max(1, min($ttlHours, 168)) * 3600;
+
+        if ($email === '' || $password === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            Security::recordAttempt('api_login', 300);
+            Router::json([
+                'ok' => false,
+                'message' => 'Masukkan alamat email yang sah dan kata sandi.',
+            ], 422);
+        }
+
+        try {
+            $userModel = new User();
+            $user = $userModel->findByEmail($email);
+
+            if ($user === null || !password_verify($password, (string) $user['password_hash'])) {
+                Security::recordAttempt('api_login', 300);
+                Router::json([
+                    'ok' => false,
+                    'message' => 'Email atau kata sandi tidak cocok.',
+                ], 401);
+            }
+
+            Security::clearRateLimit('api_login');
+            $issued = TokenManager::issueToken((int) $user['id'], $deviceName, $ttlSeconds);
+
+            $activityModel = new ActivityLog();
+            $activityModel->log(
+                (int) $user['id'],
+                'API_LOGIN',
+                sprintf('Token API (%s) diterbitkan untuk %s.', $issued['token_name'], $user['email'])
+            );
+
+            Router::json([
+                'ok' => true,
+                'message' => 'Autentikasi berhasil. Gunakan Bearer token pada header Authorization.',
+                'data' => [
+                    'token' => $issued['token'],
+                    'token_type' => $issued['token_type'],
+                    'token_name' => $issued['token_name'],
+                    'expires_at' => $issued['expires_at'],
+                    'expires_in' => $issued['expires_in'],
+                    'user' => [
+                        'id' => (int) $user['id'],
+                        'nama' => (string) $user['nama'],
+                        'email' => (string) $user['email'],
+                        'role' => (string) $user['role'],
+                        'permissions' => AccessControl::rolePermissions((string) $user['role']),
+                    ],
+                ],
+            ]);
+        } catch (Throwable $e) {
+            Router::json([
+                'ok' => false,
+                'message' => 'Gagal memproses login API: ' . $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    /**
+     * Mengembalikan profil pengguna terautentikasi beserta metode auth dan daftar izin.
+     */
+    public function apiMe(): void
+    {
+        Auth::requireAuth(true);
+        $user = Auth::user();
+
+        Router::json([
+            'ok' => true,
+            'data' => [
+                'user' => $user,
+                'auth_method' => Auth::authMethod(),
+                'token' => Auth::bearerMeta(),
+                'permissions' => AccessControl::rolePermissions((string) ($user['role'] ?? '')),
+            ],
+        ]);
+    }
+
+    /**
+     * Mencabut Bearer token aktif atau menutup session login.
+     */
+    public function apiLogout(): void
+    {
+        Auth::requireAuth(true);
+        $this->requireValidCsrf();
+
+        $user = Auth::user();
+        $method = Auth::authMethod();
+
+        if ($method === 'bearer') {
+            $plainToken = TokenManager::extractBearerToken();
+            if ($plainToken !== null) {
+                TokenManager::revokeToken($plainToken);
+            }
+        } else {
+            Auth::logout();
+        }
+
+        if ($user !== null) {
+            try {
+                $activityModel = new ActivityLog();
+                $activityModel->log(
+                    (int) $user['id'],
+                    'API_LOGOUT',
+                    sprintf('Logout melalui API (%s).', $method ?? 'unknown')
+                );
+            } catch (Throwable) {
+                // Abaikan error log saat logout
+            }
+        }
+
+        Router::json([
+            'ok' => true,
+            'message' => 'Berhasil keluar dan mencabut kredensial aktif.',
+        ]);
+    }
+
+    /**
+     * Mencabut seluruh Bearer token aktif milik pengguna yang sedang login.
+     */
+    public function apiRevokeAllTokens(): void
+    {
+        Auth::requireAuth(true);
+        $this->requireValidCsrf();
+
+        $userId = (int) Auth::id();
+        $revokedCount = TokenManager::revokeAllForUser($userId);
+
+        $activityModel = new ActivityLog();
+        $activityModel->log(
+            $userId,
+            'API_REVOKE_ALL_TOKENS',
+            sprintf('Mencabut %d token API aktif.', $revokedCount)
+        );
+
+        Router::json([
+            'ok' => true,
+            'message' => sprintf('%d token API aktif berhasil dicabut.', $revokedCount),
+            'data' => ['revoked_count' => $revokedCount],
+        ]);
+    }
+
+    /**
+     * Endpoint publik pelacakan resi (rate-limited oleh middleware, menyamarkan data pribadi penerima).
      */
     public function track(): void
     {
-        $rateLimit = Security::checkRateLimit('public_track', 15, 60);
-        if (!$rateLimit['allowed']) {
-            Router::json([
-                'ok' => false,
-                'message' => sprintf(
-                    'Batas pencarian resi tercapai. Silakan tunggu %d detik sebelum mencoba lagi.',
-                    $rateLimit['retry_after']
-                ),
-            ], 429);
-        }
-        Security::recordAttempt('public_track', 60);
-
         $resi = strtoupper(trim((string) ($_GET['resi'] ?? '')));
         if ($resi === '' || preg_match('/^[A-Z0-9\-]{6,30}$/', $resi) !== 1) {
             Router::json([
@@ -376,7 +518,8 @@ class ApiController
                 Router::json(['ok' => false, 'message' => 'Data paket tidak ditemukan.'], 404);
             }
 
-            if ((int) ($shipment['kurir_id'] ?? 0) !== (int) Auth::id()) {
+            $currentUser = Auth::user();
+            if ($currentUser === null || !AccessControl::canAccessShipment($currentUser, $shipment)) {
                 Router::json(['ok' => false, 'message' => 'Akses ditolak. Paket ini bukan tugas pengantaran Anda.'], 403);
             }
 
@@ -570,7 +713,8 @@ class ApiController
                 Router::json(['ok' => false, 'message' => 'Data pengiriman tidak ditemukan.'], 404);
             }
 
-            if ((int) ($shipment['seller_id'] ?? 0) !== (int) Auth::id()) {
+            $currentUser = Auth::user();
+            if ($currentUser === null || !AccessControl::canAccessShipment($currentUser, $shipment)) {
                 Router::json(['ok' => false, 'message' => 'Akses ditolak. Pengiriman ini bukan milik akun Anda.'], 403);
             }
 
@@ -677,7 +821,8 @@ class ApiController
                 if ($existing === null || !empty($existing['deleted_at'])) {
                     Router::json(['ok' => false, 'message' => 'Paket aktif tidak ditemukan.'], 404);
                 }
-                if ($actorRole === 'kurir' && (int) ($existing['kurir_id'] ?? 0) !== (int) Auth::id()) {
+                $currentUser = Auth::user();
+                if ($currentUser === null || !AccessControl::canUpdateShipmentStatus($currentUser, $existing)) {
                     Router::json(['ok' => false, 'message' => 'Anda tidak berhak mengubah status paket milik kurir lain.'], 403);
                 }
                 if (!Shipment::canTransition((string) $existing['status_terakhir'], $nextStatus, $actorRole)) {
@@ -687,8 +832,7 @@ class ApiController
                     ], 422);
                 }
 
-                $uploadDir = dirname(__DIR__, 2) . '/public/uploads/proofs';
-                $upload = Security::validateAndStoreProofImage($_FILES['foto_bukti'], $uploadDir);
+                $upload = FileStorage::validateAndStoreProofImage($_FILES['foto_bukti'], FileStorage::proofsDir());
                 if (!$upload['ok']) {
                     Router::json(['ok' => false, 'message' => $upload['error'] ?? 'Gagal memvalidasi foto bukti terima.'], 422);
                 }
@@ -728,6 +872,10 @@ class ApiController
 
     private function requireValidCsrf(): void
     {
+        if (Auth::authMethod() === 'bearer') {
+            return;
+        }
+
         if (!Security::verifyCsrf(Security::extractRequestCsrfToken())) {
             Router::json(['ok' => false, 'message' => 'Token keamanan (CSRF) tidak valid atau kedaluwarsa.'], 403);
         }
