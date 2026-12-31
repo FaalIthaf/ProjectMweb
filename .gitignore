@@ -1,0 +1,4 @@
+# Local generated artifacts (do not push large media/PDFs)
+*.mp4
+Bukti_Kode_Orders_Express.pdf
+.env

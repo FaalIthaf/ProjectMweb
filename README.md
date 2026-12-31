@@ -120,3 +120,65 @@ curl -I http://localhost:8000/files/proofs/sample-proof-h2m6.png \
 curl -X POST http://localhost:8000/api/auth/logout \
   -H "Authorization: Bearer oe_TOKEN_ANDA"
 ```
+
+---
+
+## Integrasi Full-Stack, Deployment Production & Rollback (Tahap 6)
+
+### 1. Build & Persiapan Production
+1. Optimalkan autoloader Composer PSR-4 tanpa dependensi dev:
+   ```bash
+   composer dump-autoload --optimize --no-dev
+   ```
+2. Verifikasi seluruh sintaks PHP & JavaScript bersih:
+   ```bash
+   node --check public/js/app.js
+   php -l public/index.php
+   ```
+3. Pastikan konfigurasi database memakai **environment variable** (tanpa hardcode kredensial production) sesuai [config/database.php](config/database.php):
+   - `DB_HOST` (host MySQL production)
+   - `DB_PORT` (default `3306`)
+   - `DB_NAME` (default `orders_express`)
+   - `DB_USER` & `DB_PASS` (akun MySQL khusus aplikasi)
+
+### 2. Langkah Deployment ke Server Production (Apache + PHP 8.1+ + MySQL)
+1. **Deploy kode dari GitHub** (`main`) ke server hosting.
+2. **Arahkan DocumentRoot** virtual host/domain ke folder **`public/`** (sehingga `config/`, `app/`, dan `storage/` berada di luar webroot publik).
+3. **Impor database secara berurutan**:
+   - `database.sql`
+   - `database_migration_public_seller.sql`
+   - `database_migration_tahap5_security.sql`
+4. **Atur izin tulis folder** `storage/proofs/` agar PHP dapat menyimpan unggahan foto bukti terima secara aman (tetap tertutup dari akses langsung melalui `storage/.htaccess`).
+5. **Aktifkan HTTPS** agar cookie session otomatis menggunakan flag `Secure`, `HttpOnly`, dan `SameSite=Lax`.
+6. **CORS & Same-Origin**: Frontend (`public/js/app.js`) dan JSON API (`ApiController.php`) berjalan dalam satu origin yang sama (`credentials: 'same-origin'`), sehingga tidak membuka wildcard CORS lintas domain.
+7. **Smoke Test** setelah deploy: buka `/`, `/lacak`, `/cek-ongkir`, `/drop-point`, `/login`, `/admin`, `/kurir`, `/seller`, dan cek akses terproteksi `/files/proofs/{filename}`.
+
+### 3. Rencana Rollback
+- **Backup sebelum rilis**: ekspor snapshot database MySQL (`mysqldump`) sebelum menjalankan skrip migrasi.
+- **Rollback kode**: tandai setiap rilis dengan Git tag; bila terjadi kendala di production, kembalikan ke tag/commit stabil sebelumnya (`git checkout <tag-stabil>` / redeploy arsip rilis sebelumnya) dan jalankan kembali `composer dump-autoload --optimize --no-dev`.
+- **Rollback database**: pulihkan snapshot SQL terakhir bila migrasi gagal atau merusak konsistensi data.
+
+---
+
+## Ringkasan Pengujian End-to-End
+
+| Kategori | Skenario Uji | Hasil |
+| :--- | :--- | :---: |
+| **Fungsional — Publik** | Beranda, Cek Resi (`GET /api/track`), Cek Ongkir (`GET /api/public/rates/check`), Cari Drop Point | Lulus |
+| **Fungsional — Admin** | Login, Dashboard Chart.js, Buat Paket (resi acak `OE-...` + hitung ongkir otomatis), Edit sebelum `Sedang Diantar`, Tugaskan Kurir, Arsip *soft delete* (`deleted_at`), Log Aktivitas | Lulus |
+| **Fungsional — Kurir** | Lihat khusus paket milik sendiri, update status berurutan (*state machine*), wajib alasan saat `Gagal Kirim`, wajib nama penerima & foto bukti saat `Terkirim`, Riwayat Antar | Lulus |
+| **Fungsional — Seller** | Dashboard COD & non-COD, Buku Alamat (*Address Book*), Buat Pengiriman otomatis, Cetak Label Resi | Lulus |
+| **Keamanan & Privasi** | RBAC + Ownership (`401`/`403`), Bearer Token revocable (`SHA-256`), CSRF `hash_equals()`, PDO Prepared Statements, Rate Limiting (`429`), Validasi Upload MIME + magic bytes, Storage di luar webroot (`/files/proofs/`), Masking nama penerima publik | Lulus |
+| **Performa & Responsivitas** | Pagination server-side, debounced live search, skeleton shimmer loader, indeks SQL (`no_resi`, `status_terakhir`, `deleted_at`, `kurir_id`), responsif desktop & mobile + Dark/Light Mode | Lulus |
+
+---
+
+## Video Penjelasan Sistem (YouTube — Publik)
+
+- **File video lokal (hasil build)**: `Video_Penjelasan_Orders_Express.mp4` *(diabaikan di `.gitignore`, diunggah ke YouTube sebagai video **Publik**)*
+- **Link YouTube**: `*(Tempelkan link YouTube Publik Anda di sini setelah selesai upload)*`
+- **Tim Kelompok ORDER — PjBL Pemrograman Web**:
+  - Farrel Maulana Anshari
+  - Dikha Krisnanda Hafizd
+  - Fa'al Ithaf Nida Nibras
+
